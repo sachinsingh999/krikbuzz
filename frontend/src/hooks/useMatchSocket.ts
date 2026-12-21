@@ -1,0 +1,146 @@
+import { useEffect, useRef, useState } from "react";
+import { buildMatchWsUrl } from "../api/client";
+import type {
+  BallEvent,
+  ChatMessage,
+  InningsSummaryRecord,
+  LeaderboardEntry,
+} from "../types";
+
+export type ConnectionState = "connecting" | "live" | "reconnecting" | "offline";
+
+interface UseMatchSocketOptions {
+  matchId: string;
+  onBall: (ball: BallEvent, isCatchUp: boolean) => void;
+  onCommentary: (seq: number, commentary: string) => void;
+  onChat: (message: ChatMessage) => void;
+  onLeaderboard: (payload: {
+    innings: number;
+    over: number;
+    actualRuns: number;
+    actualBucket: string;
+    leaderboard: LeaderboardEntry[];
+  }) => void;
+  onInningsSummary: (summary: InningsSummaryRecord) => void;
+  onMatchReset: (loopCount: number) => void;
+}
+
+export function useMatchSocket(options: UseMatchSocketOptions) {
+  const { matchId } = options;
+  const [status, setStatus] = useState<ConnectionState>("connecting");
+  const [caughtUpCount, setCaughtUpCount] = useState<number>(0);
+
+  const callbacksRef = useRef(options);
+  callbacksRef.current = options;
+
+  const lastSeqRef = useRef<number>(0);
+  const reconnectingRef = useRef(false);
+  const catchUpCounterRef = useRef(0);
+  const catchUpTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const saved = Number(localStorage.getItem(`krikbuzz:lastSeq:${matchId}`) ?? 0);
+    lastSeqRef.current = Number.isFinite(saved) && saved > 0 ? Math.floor(saved) : 0;
+
+    let socket: WebSocket | null = null;
+    let retryTimer: number | null = null;
+    let attempts = 0;
+    let disposed = false;
+
+    const connect = () => {
+      if (disposed) return;
+      const isReconnect = attempts > 0;
+      reconnectingRef.current = isReconnect;
+      catchUpCounterRef.current = 0;
+      setStatus(isReconnect ? "reconnecting" : "connecting");
+
+      // Always request full replay (since=0) if this is a fresh tab with empty state;
+      // on reconnect after network drop, request only missed balls after lastSeqRef.
+      const since = isReconnect ? lastSeqRef.current : 0;
+      const ws = new WebSocket(buildMatchWsUrl(matchId, since));
+      socket = ws;
+
+      ws.onopen = () => {
+        if (disposed) return;
+        attempts = 0;
+        setStatus("live");
+      };
+
+      ws.onmessage = (event) => {
+        if (disposed) return;
+        let msg: Record<string, unknown>;
+        try {
+          msg = JSON.parse(String(event.data));
+        } catch {
+          return;
+        }
+
+        const type = msg.type;
+        if (type === "ball") {
+          const ball = msg as unknown as BallEvent;
+          if (ball.seq > lastSeqRef.current) {
+            lastSeqRef.current = ball.seq;
+            localStorage.setItem(`krikbuzz:lastSeq:${matchId}`, String(ball.seq));
+          }
+          if (reconnectingRef.current) {
+            catchUpCounterRef.current += 1;
+            setCaughtUpCount(catchUpCounterRef.current);
+            if (catchUpTimerRef.current) window.clearTimeout(catchUpTimerRef.current);
+            catchUpTimerRef.current = window.setTimeout(() => {
+              reconnectingRef.current = false;
+              setCaughtUpCount(0);
+            }, 3500);
+          }
+          callbacksRef.current.onBall(ball, reconnectingRef.current);
+        } else if (type === "commentary") {
+          callbacksRef.current.onCommentary(Number(msg.seq), String(msg.commentary ?? ""));
+        } else if (type === "chat") {
+          const m = msg.message as ChatMessage | undefined;
+          if (m) callbacksRef.current.onChat(m);
+        } else if (type === "leaderboard") {
+          callbacksRef.current.onLeaderboard({
+            innings: Number(msg.innings),
+            over: Number(msg.over),
+            actualRuns: Number(msg.actualRuns),
+            actualBucket: String(msg.actualBucket),
+            leaderboard: (msg.leaderboard as LeaderboardEntry[]) ?? [],
+          });
+        } else if (type === "innings_summary") {
+          callbacksRef.current.onInningsSummary({
+            matchId: String(msg.matchId),
+            innings: Number(msg.innings),
+            loopCount: Number(msg.loopCount),
+            summary: String(msg.summary),
+            highlights: Array.isArray(msg.highlights) ? (msg.highlights as string[]) : [],
+          });
+        } else if (type === "match_reset") {
+          callbacksRef.current.onMatchReset(Number(msg.loopCount));
+        }
+      };
+
+      ws.onclose = () => {
+        if (disposed) return;
+        attempts += 1;
+        setStatus(attempts >= 5 ? "offline" : "reconnecting");
+        const backoff = Math.min(10_000, 1000 * Math.pow(2, attempts - 1));
+        const jitter = Math.floor(Math.random() * 400);
+        retryTimer = window.setTimeout(connect, backoff + jitter);
+      };
+
+      ws.onerror = () => {
+        ws.close();
+      };
+    };
+
+    connect();
+
+    return () => {
+      disposed = true;
+      if (retryTimer) window.clearTimeout(retryTimer);
+      if (catchUpTimerRef.current) window.clearTimeout(catchUpTimerRef.current);
+      socket?.close();
+    };
+  }, [matchId]);
+
+  return { status, caughtUpCount };
+}

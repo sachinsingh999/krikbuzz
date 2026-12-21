@@ -1,0 +1,131 @@
+import bcrypt from "bcryptjs";
+import { Router } from "express";
+import { z } from "zod";
+import { query } from "../db/pool";
+import { requireAuth, type AuthenticatedRequest } from "../middleware/auth";
+import { signAccessToken } from "../services/auth";
+import type { AuthUser, UserRole } from "../types";
+
+export const authRouter = Router();
+
+const signupSchema = z.object({
+  email: z.string().trim().email("Valid email is required").max(255),
+  password: z
+    .string()
+    .min(6, "Password must be at least 6 characters")
+    .max(128),
+  name: z.string().trim().min(1, "Name is required").max(100),
+});
+
+const loginSchema = z.object({
+  email: z.string().trim().email("Valid email is required").max(255),
+  password: z.string().min(1, "Password is required").max(128),
+});
+
+interface UserRow {
+  id: string;
+  email: string;
+  password_hash: string;
+  name: string;
+  role: UserRole;
+}
+
+function toAuthUser(row: Pick<UserRow, "id" | "email" | "name" | "role">): AuthUser {
+  return {
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    role: row.role,
+  };
+}
+
+function isPgUniqueViolation(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "code" in err &&
+    (err as { code?: string }).code === "23505"
+  );
+}
+
+// POST /api/auth/signup -> { token, user } (always forces role = "fan")
+authRouter.post("/signup", async (req, res, next) => {
+  const parsed = signupSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: parsed.error.issues[0]?.message ?? "Invalid signup input",
+    });
+    return;
+  }
+
+  const email = parsed.data.email.toLowerCase();
+  const name = parsed.data.name;
+
+  try {
+    const passwordHash = await bcrypt.hash(parsed.data.password, 10);
+    const result = await query<Omit<UserRow, "password_hash">>(
+      `INSERT INTO users (email, password_hash, name, role)
+       VALUES ($1, $2, $3, 'fan')
+       RETURNING id, email, name, role`,
+      [email, passwordHash, name],
+    );
+
+    const user = toAuthUser(result.rows[0]);
+    const token = signAccessToken(user);
+
+    res.status(201).json({ token, user });
+  } catch (err) {
+    if (isPgUniqueViolation(err)) {
+      res.status(409).json({ error: "An account with this email already exists" });
+      return;
+    }
+    next(err);
+  }
+});
+
+// POST /api/auth/login -> { token, user }
+authRouter.post("/login", async (req, res, next) => {
+  const parsed = loginSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: parsed.error.issues[0]?.message ?? "Invalid login input",
+    });
+    return;
+  }
+
+  const email = parsed.data.email.toLowerCase();
+
+  try {
+    const result = await query<UserRow>(
+      `SELECT id, email, password_hash, name, role
+       FROM users
+       WHERE email = $1
+       LIMIT 1`,
+      [email],
+    );
+
+    const row = result.rows[0];
+    if (!row) {
+      res.status(401).json({ error: "Invalid email or password" });
+      return;
+    }
+
+    const matches = await bcrypt.compare(parsed.data.password, row.password_hash);
+    if (!matches) {
+      res.status(401).json({ error: "Invalid email or password" });
+      return;
+    }
+
+    const user = toAuthUser(row);
+    const token = signAccessToken(user);
+
+    res.json({ token, user });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/auth/me -> { user }
+authRouter.get("/me", requireAuth, (req: AuthenticatedRequest, res) => {
+  res.json({ user: req.user });
+});
