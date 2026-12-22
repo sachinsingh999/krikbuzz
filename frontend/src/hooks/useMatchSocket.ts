@@ -5,6 +5,7 @@ import type {
   ChatMessage,
   InningsSummaryRecord,
   LeaderboardEntry,
+  MatchCompletedPayload,
 } from "../types";
 
 export type ConnectionState = "connecting" | "live" | "reconnecting" | "offline";
@@ -22,6 +23,7 @@ interface UseMatchSocketOptions {
     leaderboard: LeaderboardEntry[];
   }) => void;
   onInningsSummary: (summary: InningsSummaryRecord) => void;
+  onMatchCompleted?: (payload: MatchCompletedPayload) => void;
   onMatchReset: (loopCount: number) => void;
 }
 
@@ -54,9 +56,9 @@ export function useMatchSocket(options: UseMatchSocketOptions) {
       catchUpCounterRef.current = 0;
       setStatus(isReconnect ? "reconnecting" : "connecting");
 
-      // Always request full replay (since=0) if this is a fresh tab with empty state;
-      // on reconnect after network drop, request only missed balls after lastSeqRef.
-      const since = isReconnect ? lastSeqRef.current : 0;
+      // Resume from lastSeq persisted in localStorage so we don't re-download thousands of old loop balls
+      // while `getCurrentMatchBalls` hydrates the full active match commentary immediately.
+      const since = lastSeqRef.current;
       const ws = new WebSocket(buildMatchWsUrl(matchId, since));
       socket = ws;
 
@@ -112,6 +114,15 @@ export function useMatchSocket(options: UseMatchSocketOptions) {
             loopCount: Number(msg.loopCount),
             summary: String(msg.summary),
             highlights: Array.isArray(msg.highlights) ? (msg.highlights as string[]) : [],
+          });
+        } else if (type === "match_completed") {
+          callbacksRef.current.onMatchCompleted?.({
+            matchId: String(msg.matchId),
+            archiveMatchId: msg.archiveMatchId ? String(msg.archiveMatchId) : null,
+            loopCount: Number(msg.loopCount),
+            result: String(msg.result ?? ""),
+            report: msg.report as MatchCompletedPayload["report"],
+            timestamp: String(msg.timestamp ?? new Date().toISOString()),
           });
         } else if (type === "match_reset") {
           callbacksRef.current.onMatchReset(Number(msg.loopCount));

@@ -6,6 +6,7 @@ import type {
   LeaderboardEntry,
   MatchStatsSnapshot,
   MatchSummary,
+  PostMatchReport,
   PredictionBucket,
   PredictionRecord,
   User,
@@ -80,9 +81,13 @@ export const api = {
   getMatches: () => apiFetch<{ matches: MatchSummary[] }>("/api/matches"),
   getBallsSince: (matchId: string, since = 0) =>
     apiFetch<{ balls: BallEvent[] }>(`/api/matches/${matchId}/balls?since=${since}`),
+  getCurrentMatchBalls: (matchId: string) =>
+    apiFetch<{ balls: BallEvent[] }>(`/api/matches/${matchId}/balls?currentLoop=true`),
   getStats: (matchId: string) => apiFetch<MatchStatsSnapshot>(`/api/matches/${matchId}/stats`),
   getSummaries: (matchId: string) =>
     apiFetch<{ summaries: InningsSummaryRecord[] }>(`/api/matches/${matchId}/summaries`),
+  getMatchReport: (matchId: string) =>
+    apiFetch<{ report: PostMatchReport | null; status?: string }>(`/api/matches/${matchId}/report`),
   getLeaderboard: (matchId: string) =>
     apiFetch<{ leaderboard: LeaderboardEntry[] }>(`/api/matches/${matchId}/leaderboard`),
   getMyPredictions: (matchId: string, token: string) =>

@@ -31,10 +31,21 @@ export function ChatTab({
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<{ status?: number; text: string } | null>(null);
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const mountedRef = useRef(false);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    const el = listRef.current;
+    if (!el) return;
+    if (!mountedRef.current) {
+      el.scrollTop = el.scrollHeight;
+      mountedRef.current = true;
+      return;
+    }
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+    if (nearBottom) {
+      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    }
   }, [messages.length]);
 
   const handleSubmit = async (e: FormEvent) => {
@@ -78,7 +89,11 @@ export function ChatTab({
         </span>
       </div>
 
-      <div className="flex-1 space-y-3 overflow-y-auto bg-[#fafbfc] p-4 dark:bg-[#0f141a]" aria-live="polite">
+      <div
+        ref={listRef}
+        className="flex-1 space-y-3 overflow-y-auto bg-[#fafbfc] p-4 dark:bg-[#0f141a]"
+        aria-live="polite"
+      >
         {messages.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center text-center">
             <p className="text-sm font-semibold text-slate-700">Start the fan conversation</p>
@@ -116,7 +131,6 @@ export function ChatTab({
             );
           })
         )}
-        <div ref={bottomRef} />
       </div>
 
       {error && (
