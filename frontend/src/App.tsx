@@ -11,15 +11,21 @@ import {
   WifiOff,
   Zap,
 } from "lucide-react";
-import { api } from "./api/client";
+import { api, ApiError } from "./api/client";
+import { AdminDashboard, type AdminSection } from "./components/AdminDashboard";
 import { AskTab } from "./components/AskTab";
+import { ArchivesPage } from "./components/ArchivesPage";
 import { AuthModal } from "./components/AuthModal";
 import { ChatTab } from "./components/ChatTab";
 import { LeaderboardTab } from "./components/LeaderboardTab";
+import { LandingPage } from "./components/LandingPage";
 import { LiveCardView } from "./components/LiveCardView";
 import { GraphsTab, InfoTab, OversTab, SquadsTab } from "./components/MatchTabsExtras";
+import { NewsPage } from "./components/NewsPage";
+import { registerTeamsCatalog } from "./components/playerMeta";
 import { PredictTab } from "./components/PredictTab";
 import { PostMatchSummary } from "./components/PostMatchSummary";
+import { StandingsPage } from "./components/StandingsPage";
 import { SummaryTab } from "./components/SummaryTab";
 import { TeamFlag } from "./components/TeamAssets";
 import { useMatchSocket } from "./hooks/useMatchSocket";
@@ -31,8 +37,12 @@ import type {
   MatchCompletedPayload,
   MatchStatsSnapshot,
   MatchSummary,
+  NewsArticle,
+  NewsFeedItem,
   PostMatchReport,
   PredictionRecord,
+  TeamStandingRow,
+  UpcomingFixture,
   User,
 } from "./types";
 
@@ -58,7 +68,7 @@ const TABS: Array<{ id: TabId; label: string }> = [
   { id: "graphs", label: "Graphs" },
   { id: "summary", label: "Highlights" },
   { id: "predict", label: "Predict" },
-  { id: "ranks", label: "Points Table" },
+  { id: "ranks", label: "Fan Ranks" },
   { id: "chat", label: "Chat" },
   { id: "ask", label: "Ask AI" },
 ];
@@ -67,12 +77,149 @@ const MATCH_ID = "demo";
 const TOKEN_KEY = "krikbuzz:token";
 const OFFLINE_CACHE_KEY = "krikbuzz:offlineScorecard";
 const WICKET_ALERTS_KEY = "krikbuzz:wicketAlerts";
+const NEWS_FEED_KEY = "krikbuzz:newsFeed";
+
+function articleToFeedItem(article: NewsArticle): NewsFeedItem {
+  const feedCat: NewsFeedItem["category"] =
+    article.category === "report"
+      ? "Final"
+      : article.category === "record" ||
+          article.category === "batting" ||
+          article.category === "bowling"
+        ? "Milestone"
+        : "Live";
+  return {
+    id: `article-${article.id}`,
+    articleId: article.id,
+    headline: article.headline,
+    category: feedCat,
+    matchId: article.archiveMatchId ?? article.matchId,
+    isArchive: Boolean(article.archiveMatchId),
+    createdAt: article.publishedAt,
+  };
+}
+
+function mergeNewsItems(existing: NewsFeedItem[], incoming: NewsFeedItem[]): NewsFeedItem[] {
+  const byId = new Map<string, NewsFeedItem>();
+  for (const item of existing) byId.set(item.id, item);
+  for (const item of incoming) {
+    if (!byId.has(item.id)) byId.set(item.id, item);
+  }
+  return Array.from(byId.values())
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+    .slice(0, 300);
+}
+
+const VALID_TAB_IDS = new Set<TabId>(TABS.map((t) => t.id));
+const VALID_ADMIN_SECTIONS = new Set<AdminSection>([
+  "overview",
+  "control",
+  "fixtures",
+  "teams",
+  "players",
+  "users",
+  "news",
+  "moderation",
+  "health",
+  "settings",
+]);
+
+function parseRouteFromPathname(pathname: string): {
+  view: "home" | "match" | "news" | "archives" | "admin" | "rankings";
+  matchId: string;
+  tab: TabId;
+  articleId: string | null;
+  adminSection: AdminSection;
+} {
+  const cleaned = pathname.replace(/\/+$/, "") || "/";
+  if (cleaned === "/" || cleaned === "/home") {
+    return { view: "home", matchId: MATCH_ID, tab: "live", articleId: null, adminSection: "overview" };
+  }
+  if (cleaned === "/rankings" || cleaned === "/standings") {
+    return { view: "rankings", matchId: MATCH_ID, tab: "live", articleId: null, adminSection: "overview" };
+  }
+  if (cleaned === "/admin") {
+    return { view: "admin", matchId: MATCH_ID, tab: "live", articleId: null, adminSection: "overview" };
+  }
+  const adminRoute = cleaned.match(/^\/admin\/([^/]+)$/);
+  if (adminRoute) {
+    const raw = adminRoute[1] as AdminSection;
+    return {
+      view: "admin",
+      matchId: MATCH_ID,
+      tab: "live",
+      articleId: null,
+      adminSection: VALID_ADMIN_SECTIONS.has(raw) ? raw : "overview",
+    };
+  }
+  if (cleaned === "/archives") {
+    return { view: "archives", matchId: MATCH_ID, tab: "live", articleId: null, adminSection: "overview" };
+  }
+  if (cleaned === "/news") {
+    return { view: "news", matchId: MATCH_ID, tab: "live", articleId: null, adminSection: "overview" };
+  }
+  const newsRoute = cleaned.match(/^\/news\/([^/]+)$/);
+  if (newsRoute) {
+    return {
+      view: "news",
+      matchId: MATCH_ID,
+      tab: "live",
+      articleId: decodeURIComponent(newsRoute[1]),
+      adminSection: "overview",
+    };
+  }
+  const matchRoute = cleaned.match(/^\/matches\/([^/]+)(?:\/([^/]+))?$/);
+  if (matchRoute) {
+    const matchId = decodeURIComponent(matchRoute[1]);
+    const rawTab = matchRoute[2] as TabId | undefined;
+    const defaultTab: TabId = matchId === MATCH_ID ? "live" : "report";
+    const tab = rawTab && VALID_TAB_IDS.has(rawTab) ? rawTab : defaultTab;
+    return { view: "match", matchId, tab, articleId: null, adminSection: "overview" };
+  }
+  return { view: "home", matchId: MATCH_ID, tab: "live", articleId: null, adminSection: "overview" };
+}
+
+function buildRouteUrl(
+  view: "home" | "match" | "news" | "archives" | "admin" | "rankings",
+  matchId: string,
+  tab: TabId,
+  articleId?: string | null,
+  adminSection?: AdminSection,
+): string {
+  if (view === "home") return "/";
+  if (view === "rankings") return "/rankings";
+  if (view === "admin") {
+    return adminSection && adminSection !== "overview" ? `/admin/${adminSection}` : "/admin";
+  }
+  if (view === "archives") return "/archives";
+  if (view === "news") return articleId ? `/news/${encodeURIComponent(articleId)}` : "/news";
+  return `/matches/${encodeURIComponent(matchId)}/${tab}`;
+}
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<TabId>("live");
-  const [selectedMatchId, setSelectedMatchId] = useState<string>(MATCH_ID);
+  const initialRoute = useRef(
+    typeof window !== "undefined"
+      ? parseRouteFromPathname(window.location.pathname)
+      : {
+          view: "home" as const,
+          matchId: MATCH_ID,
+          tab: "live" as TabId,
+          articleId: null,
+          adminSection: "overview" as AdminSection,
+        },
+  ).current;
+
+  const [view, setView] = useState<"home" | "match" | "news" | "archives" | "admin" | "rankings">(initialRoute.view);
+  const [adminSection, setAdminSection] = useState<AdminSection>(initialRoute.adminSection);
+  const [liveStandings, setLiveStandings] = useState<TeamStandingRow[] | null>(null);
+  const [liveSeasonId, setLiveSeasonId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<TabId>(initialRoute.tab);
+  const [selectedMatchId, setSelectedMatchId] = useState<string>(initialRoute.matchId);
+  const [selectedArticleId, setSelectedArticleId] = useState<string | null>(initialRoute.articleId);
+  const [liveNewsArticles, setLiveNewsArticles] = useState<NewsArticle[]>([]);
   const [match, setMatch] = useState<MatchSummary | null>(null);
   const [allMatches, setAllMatches] = useState<MatchSummary[]>([]);
+  const [upcomingFixtures, setUpcomingFixtures] = useState<UpcomingFixture[]>([]);
   const [balls, setBalls] = useState<BallEvent[]>([]);
   const [stats, setStats] = useState<MatchStatsSnapshot | null>(null);
   const [summaries, setSummaries] = useState<InningsSummaryRecord[]>([]);
@@ -82,6 +229,33 @@ export default function App() {
   const [archiveReport, setArchiveReport] = useState<PostMatchReport | null>(null);
   const [latestCompleted, setLatestCompleted] = useState<MatchCompletedPayload | null>(null);
   const [dismissedCompletedLoop, setDismissedCompletedLoop] = useState<number | null>(null);
+  const [newsFeed, setNewsFeed] = useState<NewsFeedItem[]>(() => {
+    try {
+      const raw = localStorage.getItem(NEWS_FEED_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as NewsFeedItem[];
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore corrupt storage
+    }
+    return [];
+  });
+  const appendNews = useCallback((incoming: NewsFeedItem[]) => {
+    if (incoming.length === 0) return;
+    setNewsFeed((prev) => {
+      const next = mergeNewsItems(prev, incoming);
+      if (next.length === prev.length && next.every((n, i) => n.id === prev[i]?.id)) {
+        return prev;
+      }
+      try {
+        localStorage.setItem(NEWS_FEED_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
   const [archiveLoading, setArchiveLoading] = useState(false);
   const [archiveError, setArchiveError] = useState<string | null>(null);
   const archiveReqRef = useRef(0);
@@ -201,10 +375,12 @@ export default function App() {
     api
       .me(token)
       .then((res) => setUser(res.user))
-      .catch(() => {
-        localStorage.removeItem(TOKEN_KEY);
-        setToken(null);
-        setUser(null);
+      .catch((err) => {
+        if (err instanceof ApiError && err.status === 401) {
+          localStorage.removeItem(TOKEN_KEY);
+          setToken(null);
+          setUser(null);
+        }
       });
   }, [token]);
 
@@ -218,8 +394,25 @@ export default function App() {
       api.getStats(MATCH_ID),
       api.getSummaries(MATCH_ID),
       api.getCurrentMatchBalls(MATCH_ID),
+      api.getTeams().catch(() => ({ teams: [] })),
+      api.getUpcomingFixtures(MATCH_ID).catch(() => ({ fixtures: [] })),
+      api.getNews({ page: 1, limit: 100 }).catch(() => ({ articles: [] })),
     ])
-      .then(([mRes, lbRes, cRes, stRes, sumRes, bRes]) => {
+      .then(([mRes, lbRes, cRes, stRes, sumRes, bRes, teamsRes, upRes, newsRes]) => {
+        if (teamsRes.teams.length > 0) registerTeamsCatalog(teamsRes.teams);
+        setUpcomingFixtures(upRes.fixtures);
+        if (upRes.fixtures.length === 0) {
+          window.setTimeout(() => {
+            api.getUpcomingFixtures(MATCH_ID).then((r) => setUpcomingFixtures(r.fixtures)).catch(() => {});
+          }, 1500);
+        }
+        if (newsRes.articles.length > 0) {
+          setLiveNewsArticles((prev) => {
+            const seen = new Set(prev.map((a) => a.id));
+            return [...prev, ...newsRes.articles.filter((a) => !seen.has(a.id))].slice(0, 100);
+          });
+          appendNews(newsRes.articles.map(articleToFeedItem));
+        }
         setAllMatches(mRes.matches);
         const found = mRes.matches.find((m) => m.id === MATCH_ID) ?? mRes.matches[0] ?? null;
         setMatch(found);
@@ -277,9 +470,73 @@ export default function App() {
       .catch(() => {});
   }, [token, user]);
 
+  // Keep ALL completed matches permanently in the persistent news feed (newest first)
+  useEffect(() => {
+    const items: NewsFeedItem[] = allMatches
+      .filter((m) => m.status === "completed")
+      .map((m) => {
+        const s1 = m.inningsScores?.find((s) => s.innings === 1);
+        const s2 = m.inningsScores?.find((s) => s.innings === 2);
+        const num = m.id.replace("demo-match-", "Match #");
+        const scores =
+          s1 && s2 ? ` (${s1.runs}/${s1.wickets} vs ${s2.runs}/${s2.wickets})` : "";
+        return {
+          id: `final-${m.id}`,
+          headline: `${m.result ?? `${m.teamA} vs ${m.teamB} complete`} in ${num}${scores}`,
+          category: "Final",
+          matchId: m.id,
+          isArchive: true,
+          createdAt: m.completedAt ?? new Date(0).toISOString(),
+        };
+      });
+    appendNews(items);
+  }, [allMatches, appendNews]);
+
+  // Capture live batting milestones (50 / 100) into persistent news feed
+  useEffect(() => {
+    if (!stats) return;
+    const milestones: NewsFeedItem[] = [];
+    for (const inn of stats.innings) {
+      for (const b of inn.batters) {
+        if (b.runs >= 100) {
+          milestones.push({
+            id: `century-${stats.loopCount}-${inn.innings}-${b.name}`,
+            headline: `CENTURY! ${b.name} powers to ${b.runs}${b.out ? "" : "*"} (${b.ballsFaced}) for ${inn.battingTeam}`,
+            category: "Milestone",
+            matchId: MATCH_ID,
+            isArchive: false,
+            createdAt: new Date().toISOString(),
+          });
+        } else if (b.runs >= 50) {
+          milestones.push({
+            id: `fifty-${stats.loopCount}-${inn.innings}-${b.name}`,
+            headline: `FIFTY! ${b.name} reaches ${b.runs}${b.out ? "" : "*"} (${b.ballsFaced}) for ${inn.battingTeam}`,
+            category: "Milestone",
+            matchId: MATCH_ID,
+            isArchive: false,
+            createdAt: new Date().toISOString(),
+          });
+        }
+      }
+    }
+    if (milestones.length > 0) appendNews(milestones);
+  }, [stats, appendNews]);
+
   const { status: wsStatus, caughtUpCount } = useMatchSocket({
     matchId: MATCH_ID,
     onBall: (ball, isCatchUp) => {
+      if (ball.isWicket) {
+        appendNews([
+          {
+            id: `wkt-${ball.seq}`,
+            headline: `WICKET! ${ball.bowler} gets ${ball.batter} (${ball.wicketType ?? "out"}) — ${ball.score.runs}/${ball.score.wickets} (${ball.score.overs})`,
+            category: "Wicket",
+            matchId: MATCH_ID,
+            isArchive: false,
+            createdAt: ball.timestamp ?? new Date().toISOString(),
+          },
+        ]);
+      }
       if (
         !isCatchUp &&
         ball.isWicket &&
@@ -342,10 +599,107 @@ export default function App() {
         summary,
         ...prev.filter((s) => !(s.loopCount === summary.loopCount && s.innings === summary.innings)),
       ]);
+      appendNews([
+        {
+          id: `inn-sum-${summary.loopCount}-${summary.innings}`,
+          headline: summary.summary,
+          category: "Innings",
+          matchId: MATCH_ID,
+          isArchive: false,
+          createdAt: summary.createdAt ?? new Date().toISOString(),
+        },
+      ]);
     },
     onMatchCompleted: (payload) => {
       setLatestCompleted(payload);
+      const potmText = payload.report?.playerOfTheMatch
+        ? ` — POTM: ${payload.report.playerOfTheMatch.name}`
+        : "";
+      appendNews([
+        {
+          id: `final-potm-${payload.loopCount}`,
+          headline: `${payload.result} in Match #${payload.loopCount}${potmText}`,
+          category: "Final",
+          matchId: payload.archiveMatchId ?? MATCH_ID,
+          isArchive: Boolean(payload.archiveMatchId),
+          createdAt: payload.timestamp ?? new Date().toISOString(),
+        },
+      ]);
       refreshStats();
+    },
+    onMatchStarted: (payload) => {
+      // Seamlessly transition live UI to the newly rotated international fixture (zero refresh!)
+      setStats(null);
+      setBalls([]);
+      setMessages([]);
+      setLeaderboard([]);
+      setPredictions([]);
+      setLastScored(null);
+      setMatch((prev) => ({
+        id: MATCH_ID,
+        title: payload.title,
+        teamA: payload.teamA,
+        teamB: payload.teamB,
+        status: "live",
+        innings: 1,
+        runs: 0,
+        wickets: 0,
+        overs: "0.0",
+        runRate: 0,
+        lastSeq: payload.seq,
+        oversLimit: prev?.oversLimit ?? 20,
+        loopCount: payload.loopCount,
+        matchCycleId: payload.matchCycleId,
+        venue: payload.venue,
+        toss: payload.toss,
+        inningsScores: [],
+      }));
+      appendNews([
+        {
+          id: `started-${payload.matchCycleId}`,
+          headline: `NEW MATCH: ${payload.title} at ${payload.venue} — ${payload.toss.summary}`,
+          category: "Live",
+          matchId: MATCH_ID,
+          isArchive: false,
+          createdAt: payload.timestamp,
+        },
+      ]);
+      api
+        .getUpcomingFixtures(MATCH_ID)
+        .then((r) => setUpcomingFixtures(r.fixtures))
+        .catch(() => {});
+      refreshStats();
+    },
+    onMatchStatus: (payload) => {
+      setMatch((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: payload.status,
+              statusReason: payload.reason ?? null,
+              simulationMode: payload.simulationMode,
+              simulationIntervalMs: payload.simulationIntervalMs,
+            }
+          : prev,
+      );
+      refreshStats();
+    },
+    onChatModerated: ({ messageId, hidden, deleted }) => {
+      if (hidden || deleted) {
+        setMessages((prev) => prev.filter((m) => m.id !== messageId));
+      } else {
+        api.getChatHistory(MATCH_ID).then((r) => setMessages(r.messages)).catch(() => {});
+      }
+    },
+    onStandingsUpdated: ({ seasonId, standings }) => {
+      setLiveSeasonId(seasonId);
+      setLiveStandings(standings);
+    },
+    onNewsCreated: (article) => {
+      setLiveNewsArticles((prev) =>
+        prev.some((a) => a.id === article.id) ? prev : [article, ...prev].slice(0, 100),
+      );
+      appendNews([articleToFeedItem(article)]);
     },
     onMatchReset: () => {
       setStats(null);
@@ -366,16 +720,7 @@ export default function App() {
     },
   });
 
-  const selectMatch = useCallback((id: string) => {
-    setMatchesDrawerOpen(false);
-    setSelectedMatchId(id);
-    setActiveTab(id === MATCH_ID ? "live" : "report");
-    if (id === MATCH_ID) {
-      archiveReqRef.current += 1;
-      setArchiveError(null);
-      setArchiveLoading(false);
-      return;
-    }
+  const loadArchiveData = useCallback((id: string) => {
     const reqId = ++archiveReqRef.current;
     setArchiveLoading(true);
     setArchiveError(null);
@@ -405,6 +750,113 @@ export default function App() {
         setArchiveLoading(false);
       });
   }, []);
+
+  const pushUrl = useCallback((url: string) => {
+    if (typeof window !== "undefined" && window.location.pathname !== url) {
+      window.history.pushState({}, "", url);
+    }
+  }, []);
+
+  const goHome = useCallback(() => {
+    setMatchesDrawerOpen(false);
+    setSelectedArticleId(null);
+    setView("home");
+    pushUrl(buildRouteUrl("home", MATCH_ID, "live"));
+  }, [pushUrl]);
+
+  const openNews = useCallback(
+    (articleId?: string | null) => {
+      setMatchesDrawerOpen(false);
+      setView("news");
+      setSelectedArticleId(articleId ?? null);
+      pushUrl(buildRouteUrl("news", MATCH_ID, "live", articleId ?? null));
+    },
+    [pushUrl],
+  );
+
+  const openRankings = useCallback(() => {
+    setMatchesDrawerOpen(false);
+    setView("rankings");
+    pushUrl(buildRouteUrl("rankings", MATCH_ID, "live"));
+  }, [pushUrl]);
+
+  const openArchives = useCallback(() => {
+    setMatchesDrawerOpen(false);
+    setView("archives");
+    pushUrl(buildRouteUrl("archives", MATCH_ID, "live"));
+  }, [pushUrl]);
+
+  const openAdmin = useCallback(
+    (section: AdminSection = "overview") => {
+      setMatchesDrawerOpen(false);
+      setView("admin");
+      setAdminSection(section);
+      pushUrl(buildRouteUrl("admin", MATCH_ID, "live", null, section));
+    },
+    [pushUrl],
+  );
+
+  const navigateTab = useCallback(
+    (tab: TabId, matchIdOverride?: string) => {
+      const targetMatch = matchIdOverride ?? selectedMatchId;
+      setMatchesDrawerOpen(false);
+      setView("match");
+      setActiveTab(tab);
+      pushUrl(buildRouteUrl("match", targetMatch, tab));
+    },
+    [pushUrl, selectedMatchId],
+  );
+
+  const selectMatch = useCallback(
+    (id: string, targetTab?: TabId, options?: { push?: boolean }) => {
+      const nextTab = targetTab ?? (id === MATCH_ID ? "live" : "report");
+      setMatchesDrawerOpen(false);
+      setView("match");
+      setSelectedMatchId(id);
+      setActiveTab(nextTab);
+      if (options?.push !== false) {
+        pushUrl(buildRouteUrl("match", id, nextTab));
+      }
+      if (id === MATCH_ID) {
+        archiveReqRef.current += 1;
+        setArchiveError(null);
+        setArchiveLoading(false);
+        return;
+      }
+      loadArchiveData(id);
+    },
+    [loadArchiveData, pushUrl],
+  );
+
+  // Hydrate archived match report when loading a deep link directly (e.g. /matches/demo-match-014/report)
+  useEffect(() => {
+    if (initialRoute.view === "match" && initialRoute.matchId !== MATCH_ID) {
+      loadArchiveData(initialRoute.matchId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Support browser Back / Forward buttons cleanly
+  useEffect(() => {
+    const onPopState = () => {
+      const route = parseRouteFromPathname(window.location.pathname);
+      setMatchesDrawerOpen(false);
+      setView(route.view);
+      setSelectedMatchId(route.matchId);
+      setActiveTab(route.tab);
+      setSelectedArticleId(route.articleId);
+      setAdminSection(route.adminSection);
+      if (route.view === "match" && route.matchId !== MATCH_ID) {
+        loadArchiveData(route.matchId);
+      } else {
+        archiveReqRef.current += 1;
+        setArchiveError(null);
+        setArchiveLoading(false);
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [loadArchiveData]);
 
   const isArchiveView = selectedMatchId !== MATCH_ID;
   const activeMatch = isArchiveView
@@ -522,10 +974,10 @@ export default function App() {
     const idx = TABS.findIndex((t) => t.id === activeTab);
     if (e.key === "ArrowRight") {
       e.preventDefault();
-      setActiveTab(TABS[(idx + 1) % TABS.length].id);
+      navigateTab(TABS[(idx + 1) % TABS.length].id);
     } else if (e.key === "ArrowLeft") {
       e.preventDefault();
-      setActiveTab(TABS[(idx - 1 + TABS.length) % TABS.length].id);
+      navigateTab(TABS[(idx - 1 + TABS.length) % TABS.length].id);
     }
   };
 
@@ -540,64 +992,107 @@ export default function App() {
       <header className="sticky top-0 z-30">
         {/* Tier 1: Charcoal / Graphite Brand & Navigation Bar */}
         <div className="border-b border-[#30363D]/60 bg-[#111827] text-white dark:border-[#30363D] dark:bg-[#161B22]">
-          <div className="mx-auto flex h-12 max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6">
-            {/* Left: krikbuzz wordmark + real tab nav links */}
-            <div className="flex min-w-0 items-center gap-5">
+          <div className="mx-auto flex h-12 max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6">
+            {/* Left: krikbuzz wordmark + essential top-level links */}
+            <div className="flex h-full min-w-0 items-center gap-6">
               <button
                 type="button"
-                onClick={() => selectMatch(MATCH_ID)}
-                className="flex shrink-0 items-center gap-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EF4444]"
+                onClick={goHome}
+                title="Krikbuzz Home"
+                className="flex shrink-0 items-center text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EF4444]"
               >
-                <span className="relative text-[20px] font-black leading-none tracking-tight text-white">
+                <span className="text-[20px] font-black leading-none tracking-tight text-white">
                   krik<span className="font-extrabold text-[#EF4444]">buzz</span>
                 </span>
               </button>
 
-              <nav aria-label="Top navigation" className="hidden items-center gap-4 lg:flex">
-                {(
-                  [
-                    { label: "Live Scores", tab: "live" },
-                    { label: "Schedule", tab: "info" },
-                    { label: "Archives", tab: "info" },
-                    { label: "Squads", tab: "squads" },
-                    { label: "Predict", tab: "predict" },
-                    { label: "Rankings", tab: "ranks" },
-                    { label: "Chat", tab: "chat" },
-                  ] as Array<{ label: string; tab: TabId }>
-                ).map((item) => (
+              <nav aria-label="Top navigation" className="hidden h-full items-stretch gap-5 lg:flex">
+                <button
+                  type="button"
+                  onClick={() => navigateTab("live")}
+                  className={`flex items-center whitespace-nowrap border-b-2 text-[13px] font-medium transition ${
+                    view === "match" && activeTab === "live"
+                      ? "border-[#EF4444] text-white"
+                      : "border-transparent text-slate-300 hover:text-white"
+                  }`}
+                >
+                  Live Scores
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openNews(null)}
+                  className={`flex items-center whitespace-nowrap border-b-2 text-[13px] font-medium transition ${
+                    view === "news"
+                      ? "border-[#EF4444] text-white"
+                      : "border-transparent text-slate-300 hover:text-white"
+                  }`}
+                >
+                  News
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateTab("predict")}
+                  className={`flex items-center whitespace-nowrap border-b-2 text-[13px] font-medium transition ${
+                    view === "match" && activeTab === "predict"
+                      ? "border-[#EF4444] text-white"
+                      : "border-transparent text-slate-300 hover:text-white"
+                  }`}
+                >
+                  Predict
+                </button>
+                <button
+                  type="button"
+                  onClick={openRankings}
+                  className={`flex items-center whitespace-nowrap border-b-2 text-[13px] font-medium transition ${
+                    view === "rankings"
+                      ? "border-[#EF4444] text-white"
+                      : "border-transparent text-slate-300 hover:text-white"
+                  }`}
+                >
+                  Rankings
+                </button>
+                <button
+                  type="button"
+                  onClick={openArchives}
+                  className={`flex items-center whitespace-nowrap border-b-2 text-[13px] font-medium transition ${
+                    view === "archives"
+                      ? "border-[#EF4444] text-white"
+                      : "border-transparent text-slate-300 hover:text-white"
+                  }`}
+                >
+                  Archives
+                </button>
+                {user?.role === "admin" && (
                   <button
-                    key={item.label}
                     type="button"
-                    onClick={() => setActiveTab(item.tab)}
-                    className={`whitespace-nowrap text-[13px] font-medium transition ${
-                      activeTab === item.tab
-                        ? "text-white underline decoration-[#EF4444] decoration-2 underline-offset-4"
-                        : "text-slate-300 hover:text-white"
+                    onClick={() => openAdmin("overview")}
+                    className={`flex items-center whitespace-nowrap border-b-2 text-[13px] font-semibold transition ${
+                      view === "admin"
+                        ? "border-[#EF4444] text-[#FCA5A5]"
+                        : "border-transparent text-[#FCA5A5] hover:text-white"
                     }`}
                   >
-                    {item.label}
+                    Admin
                   </button>
-                ))}
+                )}
               </nav>
             </div>
 
-            {/* Right: WS status + Theme toggle + Ask AI pill + Account icon */}
-            <div className="flex shrink-0 items-center gap-2">
-              <span
-                className="hidden items-center gap-1.5 rounded-sm border border-white/15 bg-white/5 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-slate-100 sm:inline-flex"
-                title={`WebSocket status: ${wsStatus}`}
-              >
+            {/* Right: Minimal controls */}
+            <div className="flex shrink-0 items-center gap-1.5">
+              {wsStatus !== "live" && (
                 <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    wsStatus === "live"
-                      ? "bg-[#10B981]"
-                      : wsStatus === "offline"
-                        ? "bg-[#EF4444]"
-                        : "bg-[#F59E0B]"
-                  }`}
-                />
-                <span>{wsStatus}</span>
-              </span>
+                  className="hidden items-center gap-1.5 px-2 text-[10px] font-bold uppercase tracking-wide text-slate-200 sm:inline-flex"
+                  title={`WebSocket status: ${wsStatus}`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      wsStatus === "offline" ? "bg-[#EF4444]" : "bg-[#F59E0B]"
+                    }`}
+                  />
+                  <span>{wsStatus}</span>
+                </span>
+              )}
 
               {typeof Notification !== "undefined" && (
                 <button
@@ -606,13 +1101,13 @@ export default function App() {
                   aria-label={wicketAlerts ? "Disable wicket alerts" : "Enable wicket alerts"}
                   aria-pressed={wicketAlerts}
                   title={wicketAlerts ? "Wicket alerts ON" : "Enable wicket notifications"}
-                  className={`flex h-8 w-8 items-center justify-center rounded-sm border transition ${
+                  className={`flex h-8 w-8 items-center justify-center rounded-sm transition ${
                     wicketAlerts
-                      ? "border-[#EF4444]/60 bg-[#EF4444]/20 text-[#FCA5A5]"
-                      : "border-white/15 bg-white/5 text-slate-100 hover:bg-white/15"
+                      ? "bg-[#EF4444]/20 text-[#FCA5A5]"
+                      : "text-slate-300 hover:bg-white/10 hover:text-white"
                   }`}
                 >
-                  {wicketAlerts ? <Bell className="h-3.5 w-3.5" /> : <BellOff className="h-3.5 w-3.5" />}
+                  {wicketAlerts ? <Bell className="h-4 w-4" /> : <BellOff className="h-4 w-4" />}
                 </button>
               )}
 
@@ -621,17 +1116,17 @@ export default function App() {
                 onClick={() => setDarkMode((d) => !d)}
                 aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}
                 title={darkMode ? "Light mode" : "Dark mode"}
-                className="flex h-8 w-8 items-center justify-center rounded-sm border border-white/15 bg-white/5 text-slate-100 transition hover:bg-white/15"
+                className="flex h-8 w-8 items-center justify-center rounded-sm text-slate-300 transition hover:bg-white/10 hover:text-white"
               >
-                {darkMode ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+                {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
               </button>
 
               <button
                 type="button"
-                onClick={() => setActiveTab("ask")}
-                className="hidden items-center gap-1.5 rounded-sm bg-white px-3 py-1 text-xs font-semibold text-[#111827] transition hover:bg-slate-200 sm:inline-flex"
+                onClick={() => navigateTab("ask")}
+                className="ml-1 hidden h-8 items-center gap-1.5 rounded-sm border border-white/15 bg-white/10 px-2.5 text-xs font-semibold text-white transition hover:bg-white/20 sm:inline-flex"
               >
-                <Search className="h-3 w-3 text-[#475569]" aria-hidden="true" />
+                <Search className="h-3.5 w-3.5 text-slate-300" aria-hidden="true" />
                 <span>Ask AI</span>
               </button>
 
@@ -640,11 +1135,11 @@ export default function App() {
                   type="button"
                   onClick={handleLogout}
                   title={`Signed in as ${user.name} — click to sign out`}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-sm border border-white/15 bg-white/10 pl-2 pr-2.5 text-xs font-semibold text-white transition hover:bg-white/20"
+                  className="ml-1 inline-flex h-8 items-center gap-1.5 rounded-sm border border-white/15 bg-white/10 px-2.5 text-xs font-semibold text-white transition hover:bg-white/20"
                 >
                   <UserRound className="h-3.5 w-3.5" aria-hidden="true" />
                   <span className="max-w-[80px] truncate">{user.name}</span>
-                  <LogOut className="h-3 w-3 opacity-80" aria-hidden="true" />
+                  <LogOut className="h-3 w-3 opacity-75" aria-hidden="true" />
                 </button>
               ) : (
                 <button
@@ -652,7 +1147,7 @@ export default function App() {
                   onClick={() => setAuthModalOpen(true)}
                   aria-label="Sign in"
                   title="Sign in"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-sm bg-[#DC2626] px-3 text-xs font-semibold text-white transition hover:bg-[#B91C1C]"
+                  className="ml-1 inline-flex h-8 items-center gap-1.5 rounded-sm bg-[#DC2626] px-3 text-xs font-semibold text-white transition hover:bg-[#B91C1C]"
                 >
                   <UserRound className="h-3.5 w-3.5" aria-hidden="true" />
                   <span className="hidden sm:inline">Sign In</span>
@@ -667,12 +1162,12 @@ export default function App() {
           ref={matchesDrawerRef}
           className="relative border-b border-[#30363D]/40 bg-[#1F2937] text-white dark:border-[#30363D] dark:bg-[#0D1117]"
         >
-          <div className="mx-auto flex h-9 max-w-[1440px] items-stretch justify-between px-4 sm:px-6">
+          <div className="mx-auto flex h-8 max-w-[1440px] items-stretch justify-between px-4 sm:px-6">
             <div className="flex min-w-0 flex-1 items-stretch overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               <button
                 type="button"
-                onClick={() => setActiveTab("info")}
-                className="shrink-0 bg-[#DC2626] px-3.5 text-[11px] font-bold uppercase tracking-wider text-white hover:bg-[#B91C1C]"
+                onClick={openArchives}
+                className="shrink-0 bg-[#DC2626] px-3 text-[10.5px] font-bold uppercase tracking-wider text-white hover:bg-[#B91C1C]"
               >
                 Matches
               </button>
@@ -680,15 +1175,18 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => selectMatch(MATCH_ID)}
-                className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 border-r border-r-white/10 px-3.5 text-[12px] font-medium transition hover:bg-white/10 ${
-                  !isArchiveView
-                    ? "border-b-[#EF4444] bg-white/10 text-white"
-                    : "border-b-transparent text-slate-200"
+                className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap border-r border-r-white/10 px-3 text-[11.5px] font-medium transition hover:bg-white/10 ${
+                  !isArchiveView ? "bg-white/10 text-white" : "text-slate-200"
                 }`}
               >
-                <span className="h-1.5 w-1.5 rounded-full bg-[#EF4444]" aria-hidden="true" />
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    match?.status === "paused" ? "bg-[#F59E0B]" : "bg-[#EF4444]"
+                  }`}
+                  aria-hidden="true"
+                />
                 <span>
-                  {match?.teamA ?? "IND"} vs {match?.teamB ?? "AUS"} -{" "}
+                  {match?.teamA ?? "IND"} vs {match?.teamB ?? "AUS"} ·{" "}
                   <strong className="tabular-nums">{liveTickerScore}</strong>
                 </span>
               </button>
@@ -702,13 +1200,11 @@ export default function App() {
                     type="button"
                     onClick={() => selectMatch(m.id)}
                     title={`Open full report — ${m.title}: ${m.result ?? "Completed"}`}
-                    className={`flex shrink-0 items-center whitespace-nowrap border-b-2 border-r border-r-white/10 px-3.5 text-[12px] transition hover:bg-white/10 hover:text-white ${
-                      isSelected
-                        ? "border-b-[#EF4444] bg-white/15 font-semibold text-white"
-                        : "border-b-transparent text-slate-300"
+                    className={`flex shrink-0 items-center whitespace-nowrap border-r border-r-white/10 px-3 text-[11.5px] transition hover:bg-white/10 hover:text-white ${
+                      isSelected ? "bg-white/15 font-semibold text-white" : "text-slate-300"
                     }`}
                   >
-                    {m.teamA} vs {m.teamB} {shortId} - {m.result ?? "Done"}
+                    {m.teamA} vs {m.teamB} {shortId} · {m.result ?? "Done"}
                   </button>
                 );
               })}
@@ -719,7 +1215,7 @@ export default function App() {
               onClick={() => setMatchesDrawerOpen((open) => !open)}
               aria-expanded={matchesDrawerOpen}
               aria-controls="all-matches-dropdown"
-              className="flex shrink-0 items-center gap-1.5 border-l border-white/15 bg-[#1F2937] pl-3.5 pr-1 text-[11px] font-bold uppercase tracking-wider text-slate-200 transition hover:text-white dark:bg-[#0D1117]"
+              className="flex shrink-0 items-center gap-1 border-l border-white/15 bg-[#1F2937] pl-3 pr-1 text-[10.5px] font-bold uppercase tracking-wider text-slate-200 transition hover:text-white dark:bg-[#0D1117]"
             >
               <span>All{completedMatches.length > 0 ? ` (${completedMatches.length})` : ""}</span>
               <span
@@ -806,6 +1302,56 @@ export default function App() {
       </header>
 
       <main className="mx-auto max-w-[1440px] space-y-2.5 px-4 py-2.5 pb-10 sm:px-5">
+        {view === "home" ? (
+          <LandingPage
+            liveMatch={match}
+            allMatches={allMatches}
+            upcomingFixtures={upcomingFixtures}
+            stats={stats}
+            balls={balls}
+            leaderboard={leaderboard}
+            latestReport={latestCompleted?.report ?? null}
+            newsItems={newsFeed}
+            featuredArticles={liveNewsArticles}
+            onOpenLiveMatch={(tab) => selectMatch(MATCH_ID, tab ?? "live")}
+            onOpenArchiveMatch={(id, tab) => selectMatch(id, tab ?? "report")}
+            onOpenNews={(articleId) => openNews(articleId ?? null)}
+          />
+        ) : view === "rankings" ? (
+          <StandingsPage
+            liveStandings={liveStandings}
+            liveSeasonId={liveSeasonId}
+            onOpenMatch={(id, tab) => selectMatch(id, tab ?? "report")}
+          />
+        ) : view === "admin" ? (
+          <AdminDashboard
+            user={user}
+            token={token}
+            initialSection={adminSection}
+            onSectionChange={(sec) => {
+              setAdminSection(sec);
+              pushUrl(buildRouteUrl("admin", MATCH_ID, "live", null, sec));
+            }}
+            onRequireAuth={() => setAuthModalOpen(true)}
+            onBackHome={goHome}
+            onTeamsUpdated={(list) => registerTeamsCatalog(list)}
+          />
+        ) : view === "archives" ? (
+          <ArchivesPage
+            allMatches={allMatches}
+            loading={loading}
+            onOpenMatch={(id, tab) => selectMatch(id, tab)}
+          />
+        ) : view === "news" ? (
+          <NewsPage
+            selectedArticleId={selectedArticleId}
+            liveIncoming={liveNewsArticles}
+            onOpenArticle={(id) => openNews(id)}
+            onBackToList={() => openNews(null)}
+            onOpenMatch={(matchId, tab) => selectMatch(matchId, tab ?? "report")}
+          />
+        ) : (
+          <>
         {/* Combined Match Hero Scoreboard + Tab Bar Card */}
         <section className="editorial-card overflow-hidden" aria-live="polite">
           <div className="px-5 py-4">
@@ -815,23 +1361,42 @@ export default function App() {
                 className={`inline-flex items-center gap-1 rounded-none px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white ${
                   isArchiveView
                     ? "bg-[#15803D] dark:bg-[#10B981] dark:text-[#0D1117]"
-                    : wsStatus === "offline"
-                      ? "bg-[#64748B]"
-                      : wsStatus === "reconnecting"
-                        ? "bg-[#F59E0B] text-slate-950"
-                        : "bg-[#DC2626] dark:bg-[#EF4444]"
+                    : activeMatch?.status === "paused"
+                      ? "bg-[#92400E]"
+                      : activeMatch?.status === "innings_break"
+                        ? "bg-[#1D4ED8]"
+                        : activeMatch?.status === "abandoned" || activeMatch?.status === "cancelled"
+                          ? "bg-[#475569]"
+                          : wsStatus === "offline"
+                            ? "bg-[#64748B]"
+                            : wsStatus === "reconnecting"
+                              ? "bg-[#F59E0B] text-slate-950"
+                              : "bg-[#DC2626] dark:bg-[#EF4444]"
                 }`}
               >
                 {isArchiveView
                   ? "RESULT"
-                  : wsStatus === "live"
-                    ? "LIVE"
-                    : wsStatus.toUpperCase()}
+                  : activeMatch?.status === "paused"
+                    ? "Match temporarily paused"
+                    : activeMatch?.status === "innings_break"
+                      ? "INNINGS BREAK"
+                      : activeMatch?.status === "abandoned"
+                        ? "ABANDONED"
+                        : activeMatch?.status === "cancelled"
+                          ? "CANCELLED"
+                          : wsStatus === "live"
+                            ? "LIVE"
+                            : wsStatus.toUpperCase()}
               </span>
               <span className="text-[13px] font-semibold text-slate-800 dark:text-slate-200">
                 {activeMatch?.title ??
-                  (isArchiveView ? selectedMatchId : "India vs Australia — Live Demo")}
+                  (isArchiveView ? selectedMatchId : "International T20 — Live")}
               </span>
+              {activeMatch?.venue && (
+                <span className="hidden text-[11.5px] text-slate-500 dark:text-slate-400 xl:inline">
+                  · {activeMatch.venue}
+                </span>
+              )}
               {!isArchiveView && caughtUpCount > 0 && (
                 <span className="rounded bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-800">
                   +{caughtUpCount} caught up
@@ -1047,7 +1612,7 @@ export default function App() {
                   role="tab"
                   aria-selected={selected}
                   tabIndex={selected ? 0 : -1}
-                  onClick={() => setActiveTab(tab.id)}
+                  onClick={() => navigateTab(tab.id)}
                   className={`shrink-0 whitespace-nowrap rounded-none border-b-[3px] px-3.5 py-2.5 text-[13px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#DC2626] ${
                     selected
                       ? "border-[#DC2626] text-[#DC2626] dark:border-[#EF4444] dark:text-[#EF4444]"
@@ -1092,6 +1657,7 @@ export default function App() {
                   match={activeMatch}
                   allMatches={allMatches}
                   stats={activeStats}
+                  upcomingFixtures={upcomingFixtures}
                   selectedMatchId={selectedMatchId}
                   onSelectMatch={selectMatch}
                 />
@@ -1129,6 +1695,8 @@ export default function App() {
                     user={user}
                     token={token}
                     predictions={predictions}
+                    leaderboard={leaderboard}
+                    lastScored={lastScored}
                     onPredicted={(pred) => setPredictions((prev) => [pred, ...prev])}
                     onRequireAuth={() => setAuthModalOpen(true)}
                   />
@@ -1242,6 +1810,8 @@ export default function App() {
             );
           })()}
         </div>
+          </>
+        )}
       </main>
 
       <AuthModal

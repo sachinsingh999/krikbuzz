@@ -52,6 +52,78 @@ export interface MatchResetEvent {
   timestamp: string;
 }
 
+export interface MatchStartedWsEvent {
+  type: "match_started";
+  matchId: string;
+  matchCycleId: string;
+  loopCount: number;
+  teamA: string;
+  teamB: string;
+  title: string;
+  venue: string;
+  toss: {
+    winner: string;
+    decision: "bat" | "bowl";
+    summary: string;
+  };
+  seq: number;
+  timestamp: string;
+}
+
+export type MatchStatus =
+  | "upcoming"
+  | "scheduled"
+  | "live"
+  | "paused"
+  | "innings_break"
+  | "completed"
+  | "abandoned"
+  | "cancelled";
+
+export type SimulationMode = "auto" | "manual";
+
+export interface MatchStatusWsEvent {
+  type: "match_status";
+  matchId: string;
+  status: MatchStatus;
+  reason?: string | null;
+  simulationMode: SimulationMode;
+  simulationIntervalMs: number;
+  loopCount: number;
+  seq: number;
+  timestamp: string;
+}
+
+export interface ChatModeratedWsEvent {
+  type: "chat_moderated";
+  matchId: string;
+  messageId: string;
+  hidden: boolean;
+  deleted?: boolean;
+}
+
+export interface UpcomingFixture {
+  id?: string;
+  position: number;
+  teamA: string;
+  teamB: string;
+  teamAName: string;
+  teamBName: string;
+  venue: string;
+  format?: string;
+  oversLimit?: number;
+  scheduledAt?: string | null;
+  status?: "scheduled" | "cancelled";
+  tossWinner?: string | null;
+  tossDecision?: "bat" | "bowl" | null;
+  teamACaptain?: string | null;
+  teamBCaptain?: string | null;
+  teamAXi?: string[] | null;
+  teamBXi?: string[] | null;
+  teamABowlers?: string[] | null;
+  teamBBowlers?: string[] | null;
+}
+
 export interface CommentaryEvent {
   type: "commentary";
   matchId: string;
@@ -116,14 +188,81 @@ export interface MatchCompletedWsEvent {
   timestamp: string;
 }
 
+export type NewsCategory = "batting" | "bowling" | "team" | "record" | "report";
+
+export interface NewsArticle {
+  id: string;
+  eventKey: string;
+  headline: string;
+  summary: string;
+  body: string;
+  category: NewsCategory;
+  milestoneType: string;
+  priority: number; // 1 = normal, 2 = notable, 3 = major, 4 = record / breaking
+  matchId: string;
+  archiveMatchId: string | null;
+  matchCycleId: string | null;
+  loopCount: number;
+  triggerSeq: number | null;
+  playerName: string | null;
+  teamCode: string | null;
+  opponentCode: string | null;
+  stats: Record<string, string | number | boolean | null>;
+  source: "ai" | "template";
+  publishedAt: string;
+}
+
+export interface NewsCreatedWsEvent {
+  type: "news_created";
+  matchId: string;
+  article: NewsArticle;
+}
+
+export interface TeamStandingRow {
+  rank: number;
+  teamCode: string;
+  teamName: string;
+  membership: "full" | "associate";
+  enabled: boolean;
+  played: number;
+  won: number;
+  lost: number;
+  tied: number;
+  noResult: number;
+  points: number;
+  runsFor: number;
+  legalBallsFor: number;
+  oversFor: string;
+  runsAgainst: number;
+  legalBallsAgainst: number;
+  oversAgainst: string;
+  nrr: number;
+  winPct: number;
+  lastFive: Array<"W" | "L" | "T" | "NR">;
+  streak: { type: "W" | "L" | "T" | "NR" | ""; count: number; label: string };
+}
+
+export interface StandingsUpdatedWsEvent {
+  type: "standings_updated";
+  matchId: string;
+  seasonId: string;
+  standings: TeamStandingRow[];
+  timestamp: string;
+}
+
 export type WsBroadcastEvent =
   | BallEvent
   | MatchResetEvent
+  | MatchStartedWsEvent
+  | MatchStatusWsEvent
   | CommentaryEvent
   | ChatWsEvent
+  | ChatModeratedWsEvent
   | InningsSummaryEvent
   | LeaderboardWsEvent
-  | MatchCompletedWsEvent;
+  | MatchCompletedWsEvent
+  | NewsCreatedWsEvent
+  | StandingsUpdatedWsEvent;
 
 export interface PostMatchTeamScore {
   team: string;
@@ -275,7 +414,7 @@ export interface MatchSummary {
   title: string;
   teamA: string;
   teamB: string;
-  status: "live" | "completed" | "upcoming";
+  status: MatchStatus;
   innings: number;
   runs: number;
   wickets: number;
@@ -284,6 +423,18 @@ export interface MatchSummary {
   lastSeq: number;
   oversLimit?: number;
   loopCount?: number;
+  matchCycleId?: string | null;
+  format?: string;
+  scheduledAt?: string | null;
+  statusReason?: string | null;
+  simulationMode?: SimulationMode;
+  simulationIntervalMs?: number;
+  venue?: string | null;
+  toss?: {
+    winner: string;
+    decision: string;
+    summary: string;
+  } | null;
   result?: string | null;
   completedAt?: string | null;
   inningsScores?: InningsScoreSummary[];

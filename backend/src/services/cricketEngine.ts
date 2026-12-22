@@ -1,5 +1,6 @@
 import type { ExtraType } from "../types";
 import { computeRunRate, formatOvers, isLegalDelivery } from "./cricket";
+import { getSquadForInternationalTeam } from "./internationalTeams";
 
 export type MatchPhase = "powerplay" | "middle" | "death";
 
@@ -91,10 +92,7 @@ export function getSquadForTeam(team: string): {
   batters: readonly string[];
   bowlers: readonly string[];
 } {
-  const code = team.toUpperCase();
-  if (code === "IND") return SQUADS.IND;
-  if (code === "AUS") return SQUADS.AUS;
-  return SQUADS.IND;
+  return getSquadForInternationalTeam(team);
 }
 
 export function getMatchPhase(legalBallsBeforeBall: number, oversLimit = 20): MatchPhase {
@@ -561,18 +559,39 @@ export function computeMatchResult(params: {
  * Generates a realistic delivery weighted by match phase (powerplay / middle / death)
  * and free-hit rules.
  */
-export function generatePhaseAwareDelivery(state: InningsEngineState): DeliveryInput {
+export function generatePhaseAwareDelivery(
+  state: InningsEngineState,
+  ratings?: { batRating?: number; bowlRating?: number },
+): DeliveryInput {
   const phase = getMatchPhase(state.legalBalls, state.oversLimit);
   const r = Math.random();
+  const batFactor = Math.max(0.7, Math.min(1.25, ratings?.batRating ?? 1.0));
+  const bowlFactor = Math.max(0.75, Math.min(1.25, ratings?.bowlRating ?? 1.0));
+  const edge = Math.max(0.75, Math.min(1.3, batFactor / bowlFactor));
 
-  // Phase-specific cumulative thresholds
-  // [dot, 1, 2, 3, 4, 6, wide, noball, bye/lb, wicket]
-  const weights =
+  // Phase-specific base weights: [dot, 1, 2, 3, 4, 6, wide, noball, bye/lb, wicket]
+  const raw =
     phase === "powerplay"
       ? [0.28, 0.28, 0.08, 0.01, 0.16, 0.07, 0.035, 0.015, 0.015, 0.055]
       : phase === "middle"
         ? [0.26, 0.38, 0.10, 0.02, 0.10, 0.04, 0.025, 0.01, 0.015, 0.05]
         : [0.20, 0.24, 0.09, 0.01, 0.16, 0.13, 0.04, 0.02, 0.02, 0.09];
+
+  // Gently modulate boundaries & wickets by player-specific ratings, then normalize.
+  const scaled = [
+    raw[0] / edge,
+    raw[1],
+    raw[2],
+    raw[3],
+    raw[4] * edge,
+    raw[5] * edge,
+    raw[6],
+    raw[7],
+    raw[8],
+    raw[9] / edge,
+  ];
+  const total = scaled.reduce((sum, w) => sum + w, 0);
+  const weights = scaled.map((w) => w / total);
 
   let acc = 0;
   const hit = (i: number) => {

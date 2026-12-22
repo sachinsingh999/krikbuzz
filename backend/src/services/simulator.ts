@@ -8,14 +8,17 @@ import {
   type DeliveryInput,
   type InningsEngineState,
 } from "./cricketEngine";
+import { getPlayerAttributes } from "./internationalTeams";
 import { getMatchState, recordBall, type RecordBallInput, type RecordBallResult } from "./matchEngine";
 import { query } from "../db/pool";
 
-async function loadCurrentEngineState(matchId: string): Promise<InningsEngineState | null> {
+async function loadCurrentEngineState(
+  matchId: string,
+): Promise<{ state: InningsEngineState; battingTeam: string; bowlingTeam: string } | null> {
   const match = await getMatchState(matchId);
   if (!match) return null;
 
-  const isReset = match.status === "completed";
+  const isReset = match.status === "completed" || match.status === "abandoned";
   const innings: 1 | 2 = isReset ? 1 : Number(match.innings) === 2 ? 2 : 1;
   const loopCount = isReset ? Number(match.loop_count) + 1 : Number(match.loop_count);
   const target = innings === 2 ? Number(match.inn1_runs ?? 0) + 1 : null;
@@ -26,14 +29,18 @@ async function loadCurrentEngineState(matchId: string): Promise<InningsEngineSta
   const bowlingSquad = getSquadForTeam(bowlingTeam);
 
   if (isReset) {
-    return replayInningsState({
-      innings: 1,
-      battingOrder: battingSquad.batters,
-      bowlingPool: bowlingSquad.bowlers,
-      oversLimit: Number(match.overs_limit),
-      target: null,
-      history: [],
-    });
+    return {
+      battingTeam,
+      bowlingTeam,
+      state: replayInningsState({
+        innings: 1,
+        battingOrder: battingSquad.batters,
+        bowlingPool: bowlingSquad.bowlers,
+        oversLimit: Number(match.overs_limit),
+        target: null,
+        history: [],
+      }),
+    };
   }
 
   const ballsRes = await query<{
@@ -62,14 +69,18 @@ async function loadCurrentEngineState(matchId: string): Promise<InningsEngineSta
     bowler: r.bowler,
   }));
 
-  return replayInningsState({
-    innings,
-    battingOrder: battingSquad.batters,
-    bowlingPool: bowlingSquad.bowlers,
-    oversLimit: Number(match.overs_limit),
-    target,
-    history,
-  });
+  return {
+    battingTeam,
+    bowlingTeam,
+    state: replayInningsState({
+      innings,
+      battingOrder: battingSquad.batters,
+      bowlingPool: bowlingSquad.bowlers,
+      oversLimit: Number(match.overs_limit),
+      target,
+      history,
+    }),
+  };
 }
 
 export { applyDelivery, computeMatchResult };
@@ -79,9 +90,17 @@ export async function simulateOneBall(
   override?: Partial<RecordBallInput>,
   options: { loopOnComplete?: boolean } = {},
 ): Promise<RecordBallResult> {
-  const engineState = await loadCurrentEngineState(matchId);
-  const generated = engineState
-    ? generatePhaseAwareDelivery(engineState)
+  const loaded = await loadCurrentEngineState(matchId);
+  const batterName = override?.batter ?? loaded?.state.striker ?? "Rohit Sharma";
+  const bowlerName = override?.bowler ?? loaded?.state.currentBowler ?? "Mitchell Starc";
+  const ratings = loaded
+    ? {
+        batRating: getPlayerAttributes(loaded.battingTeam, batterName).batRating,
+        bowlRating: getPlayerAttributes(loaded.bowlingTeam, bowlerName).bowlRating,
+      }
+    : undefined;
+  const generated = loaded
+    ? generatePhaseAwareDelivery(loaded.state, ratings)
     : { runsOffBat: 0, extraType: "none" as ExtraType };
 
   const input: RecordBallInput = {
@@ -91,8 +110,8 @@ export async function simulateOneBall(
     completedRuns: override?.completedRuns ?? generated.completedRuns,
     isWicket: override?.isWicket ?? generated.isWicket,
     wicketType: override?.wicketType ?? generated.wicketType,
-    batter: override?.batter ?? engineState?.striker ?? "Rohit Sharma",
-    bowler: override?.bowler ?? engineState?.currentBowler ?? "Mitchell Starc",
+    batter: batterName,
+    bowler: bowlerName,
   };
 
   return recordBall(matchId, input, options);
@@ -100,25 +119,92 @@ export async function simulateOneBall(
 
 let timer: NodeJS.Timeout | null = null;
 let stopped = false;
+let tickInFlight = false;
+let lastTickAt: string | null = null;
+let lastError: string | null = null;
+let lastConfiguredIntervalMs = 2500;
+let lastKnownMode: "auto" | "manual" = "auto";
+let lastKnownStatus = "live";
+let ticksTotal = 0;
+
+export function getSimulatorHealth() {
+  return {
+    running: Boolean(timer) && !stopped,
+    tickInFlight,
+    mode: lastKnownMode,
+    matchStatus: lastKnownStatus,
+    intervalMs: lastConfiguredIntervalMs,
+    lastTickAt,
+    lastError,
+    ticksTotal,
+  };
+}
+
+/**
+ * Runs a single delivery safely with an in-process mutex so auto ticks and
+ * manual admin Next Ball calls can never execute concurrently or duplicate deliveries.
+ */
+export async function executeSingleDeliverySafe(
+  matchId: string,
+  override?: Partial<RecordBallInput>,
+  options: { loopOnComplete?: boolean } = {},
+): Promise<RecordBallResult> {
+  if (tickInFlight) {
+    throw new Error("A delivery simulation is already in progress. Please wait a moment.");
+  }
+  tickInFlight = true;
+  try {
+    const res = await simulateOneBall(matchId, override, options);
+    lastTickAt = new Date().toISOString();
+    lastError = null;
+    ticksTotal += 1;
+    return res;
+  } catch (err) {
+    lastError = err instanceof Error ? err.message : String(err);
+    throw err;
+  } finally {
+    tickInFlight = false;
+  }
+}
 
 export function startDemoSimulator(intervalMs = 2500): void {
   if (timer) return;
   stopped = false;
-  const safeInterval = Math.max(500, Math.min(intervalMs, 3000));
+  lastConfiguredIntervalMs = Math.max(500, Math.min(intervalMs, 3000));
 
-  console.log(`[simulator] starting T20 rule-accurate demo loop (${safeInterval}ms/ball)`);
+  console.log(`[simulator] starting T20 rule-accurate demo loop (${lastConfiguredIntervalMs}ms/ball)`);
 
   const tick = async () => {
     if (stopped) return;
     const startedAt = Date.now();
+    let delayMs = lastConfiguredIntervalMs;
     try {
-      await simulateOneBall("demo", undefined, { loopOnComplete: true });
+      const match = await getMatchState("demo");
+      if (match) {
+        const mode = match.simulation_mode === "manual" ? "manual" : "auto";
+        const configured = Number(match.simulation_interval_ms ?? lastConfiguredIntervalMs);
+        const clampedInterval = Math.max(500, Math.min(configured, 10_000));
+        lastKnownMode = mode;
+        lastKnownStatus = match.status;
+        lastConfiguredIntervalMs = clampedInterval;
+        delayMs = clampedInterval;
+
+        const runnable =
+          mode === "auto" && (match.status === "live" || match.status === "completed");
+        if (runnable && !tickInFlight) {
+          await executeSingleDeliverySafe("demo", undefined, { loopOnComplete: true });
+        } else {
+          // Lightweight idle poll when paused/manual/abandoned/innings_break so resume is instant.
+          delayMs = 1000;
+        }
+      }
     } catch (err) {
-      console.error("[simulator] tick error:", err instanceof Error ? err.message : err);
+      lastError = err instanceof Error ? err.message : String(err);
+      console.error("[simulator] tick error:", lastError);
     } finally {
       if (!stopped) {
         const elapsed = Date.now() - startedAt;
-        const delay = Math.max(250, safeInterval - elapsed);
+        const delay = Math.max(250, delayMs - elapsed);
         timer = setTimeout(tick, delay);
       }
     }

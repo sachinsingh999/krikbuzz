@@ -2,13 +2,20 @@ import type {
   AskResponse,
   BallEvent,
   ChatMessage,
+  HistoricalRecordsOverview,
   InningsSummaryRecord,
+  InternationalTeam,
   LeaderboardEntry,
   MatchStatsSnapshot,
   MatchSummary,
+  NewsArticle,
   PostMatchReport,
   PredictionBucket,
   PredictionRecord,
+  SeasonSummary,
+  TeamDetailsPayload,
+  TeamStandingRow,
+  UpcomingFixture,
   User,
 } from "../types";
 
@@ -79,6 +86,35 @@ export const api = {
   me: (token: string) => apiFetch<{ user: User }>("/api/auth/me", {}, token),
 
   getMatches: () => apiFetch<{ matches: MatchSummary[] }>("/api/matches"),
+  getTeams: () => apiFetch<{ teams: InternationalTeam[] }>("/api/teams"),
+  getUpcomingFixtures: (matchId: string) =>
+    apiFetch<{ fixtures: UpcomingFixture[] }>(`/api/matches/${matchId}/upcoming`),
+  getNews: (params?: { category?: string; top?: boolean; page?: number; limit?: number }) => {
+    const q = new URLSearchParams();
+    if (params?.category) q.set("category", params.category);
+    if (params?.top) q.set("top", "true");
+    if (params?.page) q.set("page", String(params.page));
+    if (params?.limit) q.set("limit", String(params.limit));
+    const qs = q.toString();
+    return apiFetch<{
+      articles: NewsArticle[];
+      total: number;
+      page: number;
+      limit: number;
+      hasMore: boolean;
+    }>(`/api/news${qs ? `?${qs}` : ""}`);
+  },
+  getNewsArticle: (id: string) => apiFetch<{ article: NewsArticle }>(`/api/news/${id}`),
+  getSimulationRecords: () =>
+    apiFetch<{ records: HistoricalRecordsOverview }>("/api/news/records"),
+  getStandings: (seasonId?: string) =>
+    apiFetch<{ season: SeasonSummary; seasons: SeasonSummary[]; standings: TeamStandingRow[] }>(
+      `/api/standings${seasonId ? `?seasonId=${encodeURIComponent(seasonId)}` : ""}`,
+    ),
+  getTeamStandingDetails: (code: string, seasonId?: string) =>
+    apiFetch<TeamDetailsPayload>(
+      `/api/standings/teams/${encodeURIComponent(code)}${seasonId ? `?seasonId=${encodeURIComponent(seasonId)}` : ""}`,
+    ),
   getBallsSince: (matchId: string, since = 0) =>
     apiFetch<{ balls: BallEvent[] }>(`/api/matches/${matchId}/balls?since=${since}`),
   getCurrentMatchBalls: (matchId: string) =>
@@ -123,6 +159,204 @@ export const api = {
   ) =>
     apiFetch<{ ball: BallEvent }>(
       `/api/matches/${matchId}/simulate`,
+      { method: "POST", body: JSON.stringify(payload) },
+      token,
+    ),
+  reportChatMessage: (matchId: string, messageId: string, reason: string, token: string) =>
+    apiFetch<{ ok: boolean }>(
+      `/api/matches/${matchId}/chat/${messageId}/report`,
+      { method: "POST", body: JSON.stringify({ reason }) },
+      token,
+    ),
+
+  // Admin Dashboard & Match Control Centre APIs
+  adminOverview: (token: string) =>
+    apiFetch<Record<string, unknown>>("/api/admin/overview", {}, token),
+  adminMatchStart: (token: string) =>
+    apiFetch<{ statusEvent: unknown }>("/api/admin/match/start", { method: "POST" }, token),
+  adminMatchPause: (token: string, reason?: string) =>
+    apiFetch<{ statusEvent: unknown }>(
+      "/api/admin/match/pause",
+      { method: "POST", body: JSON.stringify({ reason }) },
+      token,
+    ),
+  adminMatchResume: (token: string) =>
+    apiFetch<{ statusEvent: unknown }>("/api/admin/match/resume", { method: "POST" }, token),
+  adminMatchInningsBreak: (token: string) =>
+    apiFetch<{ statusEvent: unknown }>("/api/admin/match/innings-break", { method: "POST" }, token),
+  adminMatchNextBall: (token: string) =>
+    apiFetch<{ ball: BallEvent }>("/api/admin/match/next-ball", { method: "POST" }, token),
+  adminMatchSpeed: (
+    token: string,
+    payload: { mode?: "auto" | "manual"; intervalMs?: number },
+  ) =>
+    apiFetch<{ statusEvent: unknown }>(
+      "/api/admin/match/speed",
+      { method: "POST", body: JSON.stringify(payload) },
+      token,
+    ),
+  adminMatchEnd: (token: string, reason: string) =>
+    apiFetch<{ archiveId: string }>("/api/admin/match/end", {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    }, token),
+  adminMatchRestart: (token: string, reason?: string) =>
+    apiFetch<Record<string, unknown>>(
+      "/api/admin/match/restart",
+      { method: "POST", body: JSON.stringify({ reason }) },
+      token,
+    ),
+  adminMatchNextMatch: (token: string, reason?: string) =>
+    apiFetch<Record<string, unknown>>(
+      "/api/admin/match/next-match",
+      { method: "POST", body: JSON.stringify({ reason }) },
+      token,
+    ),
+  adminConfigureToss: (token: string, winner: string, decision: "bat" | "bowl") =>
+    apiFetch<{ toss: { winner: string; decision: string; summary: string } }>(
+      "/api/admin/match/toss",
+      { method: "POST", body: JSON.stringify({ winner, decision }) },
+      token,
+    ),
+  adminGetFixtures: (token: string) =>
+    apiFetch<{ fixtures: UpcomingFixture[]; schedulingMode?: "auto" | "manual" }>(
+      "/api/admin/fixtures",
+      {},
+      token,
+    ),
+  adminShuffleFixtures: (token: string) =>
+    apiFetch<{ fixtures: UpcomingFixture[] }>(
+      "/api/admin/fixtures/shuffle",
+      { method: "POST" },
+      token,
+    ),
+  adminSetSchedulingMode: (token: string, mode: "auto" | "manual") =>
+    apiFetch<{ schedulingMode: "auto" | "manual" }>(
+      "/api/admin/fixtures/scheduling-mode",
+      { method: "POST", body: JSON.stringify({ mode }) },
+      token,
+    ),
+  adminToggleTeamEnabled: (token: string, code: string, enabled: boolean) =>
+    apiFetch<{ team: InternationalTeam; teams: InternationalTeam[] }>(
+      `/api/admin/teams/${code}/enabled`,
+      { method: "PATCH", body: JSON.stringify({ enabled }) },
+      token,
+    ),
+  adminCreateFixture: (token: string, payload: Record<string, unknown>) =>
+    apiFetch<{ fixtures: UpcomingFixture[] }>(
+      "/api/admin/fixtures",
+      { method: "POST", body: JSON.stringify(payload) },
+      token,
+    ),
+  adminUpdateFixture: (token: string, id: string, payload: Record<string, unknown>) =>
+    apiFetch<{ fixtures: UpcomingFixture[] }>(
+      `/api/admin/fixtures/${id}`,
+      { method: "PATCH", body: JSON.stringify(payload) },
+      token,
+    ),
+  adminReorderFixtures: (token: string, orderedIds: string[]) =>
+    apiFetch<{ fixtures: UpcomingFixture[] }>(
+      "/api/admin/fixtures/reorder",
+      { method: "POST", body: JSON.stringify({ orderedIds }) },
+      token,
+    ),
+  adminCancelFixture: (token: string, id: string) =>
+    apiFetch<{ fixtures: UpcomingFixture[] }>(
+      `/api/admin/fixtures/${id}`,
+      { method: "DELETE" },
+      token,
+    ),
+  adminGetTeams: (token: string) =>
+    apiFetch<{ teams: InternationalTeam[] }>("/api/admin/teams", {}, token),
+  adminSaveTeam: (token: string, code: string, payload: Record<string, unknown>, isNew = false) =>
+    apiFetch<{ team: InternationalTeam }>(
+      isNew ? "/api/admin/teams" : `/api/admin/teams/${code}`,
+      { method: isNew ? "POST" : "PUT", body: JSON.stringify(payload) },
+      token,
+    ),
+  adminSavePlayers: (token: string, code: string, payload: Record<string, unknown>) =>
+    apiFetch<{ team: InternationalTeam }>(
+      `/api/admin/teams/${code}/players`,
+      { method: "PUT", body: JSON.stringify(payload) },
+      token,
+    ),
+  adminDeleteTeam: (token: string, code: string) =>
+    apiFetch<{ reset: boolean; teams: InternationalTeam[] }>(
+      `/api/admin/teams/${code}`,
+      { method: "DELETE" },
+      token,
+    ),
+  adminGetUsers: (token: string) =>
+    apiFetch<{ users: Array<Record<string, unknown>> }>("/api/admin/users", {}, token),
+  adminUpdateUser: (token: string, id: string, payload: { role?: "fan" | "admin"; isBanned?: boolean }) =>
+    apiFetch<{ user: Record<string, unknown> }>(
+      `/api/admin/users/${id}`,
+      { method: "PATCH", body: JSON.stringify(payload) },
+      token,
+    ),
+  adminGetChat: (token: string, filter = "all") =>
+    apiFetch<{ messages: Array<Record<string, unknown>> }>(
+      `/api/admin/chat?filter=${encodeURIComponent(filter)}`,
+      {},
+      token,
+    ),
+  adminModerateChat: (token: string, id: string, payload: { isHidden?: boolean; dismissReport?: boolean }) =>
+    apiFetch<{ ok: boolean }>(
+      `/api/admin/chat/${id}`,
+      { method: "PATCH", body: JSON.stringify(payload) },
+      token,
+    ),
+  adminDeleteChat: (token: string, id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/admin/chat/${id}`, { method: "DELETE" }, token),
+  adminGetNews: (token: string) =>
+    apiFetch<{ articles: NewsArticle[]; total: number }>("/api/admin/news", {}, token),
+  adminCreateNews: (token: string, payload: Record<string, unknown>) =>
+    apiFetch<{ article: NewsArticle }>(
+      "/api/admin/news",
+      { method: "POST", body: JSON.stringify(payload) },
+      token,
+    ),
+  adminUpdateNews: (token: string, id: string, payload: Record<string, unknown>) =>
+    apiFetch<{ ok: boolean }>(
+      `/api/admin/news/${id}`,
+      { method: "PATCH", body: JSON.stringify(payload) },
+      token,
+    ),
+  adminDeleteNews: (token: string, id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/admin/news/${id}`, { method: "DELETE" }, token),
+  adminGetPredictions: (token: string) =>
+    apiFetch<{ leaderboard: LeaderboardEntry[]; recent: Array<Record<string, unknown>> }>(
+      "/api/admin/predictions",
+      {},
+      token,
+    ),
+  adminGetHealth: (token: string) =>
+    apiFetch<Record<string, unknown>>("/api/admin/health", {}, token),
+  adminGetAuditLogs: (token: string, limit = 60) =>
+    apiFetch<{ logs: Array<Record<string, unknown>> }>(
+      `/api/admin/audit-logs?limit=${limit}`,
+      {},
+      token,
+    ),
+  adminGetStandings: (token: string, seasonId?: string) =>
+    apiFetch<{
+      season: SeasonSummary;
+      seasons: SeasonSummary[];
+      standings: TeamStandingRow[];
+      corrections: Array<Record<string, unknown>>;
+    }>(`/api/admin/standings${seasonId ? `?seasonId=${encodeURIComponent(seasonId)}` : ""}`, {}, token),
+  adminCreateSeason: (token: string, name: string) =>
+    apiFetch<{ season: SeasonSummary; standings: TeamStandingRow[] }>(
+      "/api/admin/standings/seasons",
+      { method: "POST", body: JSON.stringify({ name }) },
+      token,
+    ),
+  adminCorrectStandings: (
+    token: string,
+    payload: { teamCode: string; pointsDelta: number; reason: string },
+  ) =>
+    apiFetch<{ season: SeasonSummary; standings: TeamStandingRow[] }>(
+      "/api/admin/standings/correction",
       { method: "POST", body: JSON.stringify(payload) },
       token,
     ),

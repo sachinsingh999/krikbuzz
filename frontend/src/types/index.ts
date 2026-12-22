@@ -46,12 +46,35 @@ export interface InningsScoreSummary {
   hasStarted: boolean;
 }
 
+export type MatchStatus =
+  | "upcoming"
+  | "scheduled"
+  | "live"
+  | "paused"
+  | "innings_break"
+  | "completed"
+  | "abandoned"
+  | "cancelled";
+
+export type SimulationMode = "auto" | "manual";
+
+export interface MatchStatusPayload {
+  matchId: string;
+  status: MatchStatus;
+  reason?: string | null;
+  simulationMode: SimulationMode;
+  simulationIntervalMs: number;
+  loopCount: number;
+  seq: number;
+  timestamp: string;
+}
+
 export interface MatchSummary {
   id: string;
   title: string;
   teamA: string;
   teamB: string;
-  status: "live" | "completed" | "upcoming";
+  status: MatchStatus;
   innings: number;
   runs: number;
   wickets: number;
@@ -60,9 +83,85 @@ export interface MatchSummary {
   lastSeq: number;
   oversLimit?: number;
   loopCount?: number;
+  matchCycleId?: string | null;
+  format?: string;
+  scheduledAt?: string | null;
+  statusReason?: string | null;
+  simulationMode?: SimulationMode;
+  simulationIntervalMs?: number;
+  venue?: string | null;
+  toss?: {
+    winner: string;
+    decision: string;
+    summary: string;
+  } | null;
   result?: string | null;
   completedAt?: string | null;
   inningsScores?: InningsScoreSummary[];
+}
+
+export interface TeamPlayer {
+  name: string;
+  role: "batter" | "bowler" | "allrounder" | "wicketkeeper";
+  battingOrder: number;
+  batRating: number;
+  bowlRating: number;
+  canBowl: boolean;
+  isCaptain?: boolean;
+  isWicketkeeper?: boolean;
+}
+
+export interface InternationalTeam {
+  id: string;
+  code: string;
+  name: string;
+  membership: "full" | "associate";
+  enabled?: boolean;
+  logoUrl?: string | null;
+  colors: { primary: string; secondary: string; jersey: string; collar: string };
+  captain: string;
+  wicketkeeper: string;
+  homeVenues: string[];
+  players: TeamPlayer[];
+}
+
+export interface UpcomingFixture {
+  id?: string;
+  position: number;
+  teamA: string;
+  teamB: string;
+  teamAName: string;
+  teamBName: string;
+  venue: string;
+  format?: string;
+  oversLimit?: number;
+  scheduledAt?: string | null;
+  status?: "scheduled" | "cancelled";
+  tossWinner?: string | null;
+  tossDecision?: "bat" | "bowl" | null;
+  teamACaptain?: string | null;
+  teamBCaptain?: string | null;
+  teamAXi?: string[] | null;
+  teamBXi?: string[] | null;
+  teamABowlers?: string[] | null;
+  teamBBowlers?: string[] | null;
+}
+
+export interface MatchStartedPayload {
+  matchId: string;
+  matchCycleId: string;
+  loopCount: number;
+  teamA: string;
+  teamB: string;
+  title: string;
+  venue: string;
+  toss: {
+    winner: string;
+    decision: "bat" | "bowl";
+    summary: string;
+  };
+  seq: number;
+  timestamp: string;
 }
 
 export interface LeaderboardEntry {
@@ -320,4 +419,106 @@ export interface MatchCompletedPayload {
   result: string;
   report: PostMatchReport;
   timestamp: string;
+}
+
+export interface NewsFeedItem {
+  id: string;
+  headline: string;
+  category: "Live" | "Final" | "Innings" | "Milestone" | "Wicket";
+  matchId: string;
+  isArchive: boolean;
+  createdAt: string;
+  articleId?: string;
+}
+
+export type NewsCategory = "batting" | "bowling" | "team" | "record" | "report";
+
+export interface NewsArticle {
+  id: string;
+  eventKey: string;
+  headline: string;
+  summary: string;
+  body: string;
+  category: NewsCategory;
+  milestoneType: string;
+  priority: number;
+  matchId: string;
+  archiveMatchId: string | null;
+  matchCycleId: string | null;
+  loopCount: number;
+  triggerSeq: number | null;
+  playerName: string | null;
+  teamCode: string | null;
+  opponentCode: string | null;
+  stats: Record<string, string | number | boolean | null>;
+  source: "ai" | "template";
+  publishedAt: string;
+}
+
+export interface SeasonSummary {
+  id: string;
+  name: string;
+  slug: string;
+  status: "active" | "archived";
+  startedAt: string;
+  endedAt: string | null;
+}
+
+export interface TeamStandingRow {
+  rank: number;
+  teamCode: string;
+  teamName: string;
+  membership: "full" | "associate";
+  enabled: boolean;
+  played: number;
+  won: number;
+  lost: number;
+  tied: number;
+  noResult: number;
+  points: number;
+  runsFor: number;
+  legalBallsFor: number;
+  oversFor: string;
+  runsAgainst: number;
+  legalBallsAgainst: number;
+  oversAgainst: string;
+  nrr: number;
+  winPct: number;
+  lastFive: Array<"W" | "L" | "T" | "NR">;
+  streak: { type: "W" | "L" | "T" | "NR" | ""; count: number; label: string };
+}
+
+export interface TeamDetailsPayload {
+  season: SeasonSummary;
+  team: InternationalTeam;
+  standing: TeamStandingRow | null;
+  highestTotal: { runs: number; wickets: number; overs: string; vs: string; matchId: string } | null;
+  leadingRunScorer: { name: string; runs: number; balls: number } | null;
+  leadingWicketTaker: { name: string; wickets: number; runs: number } | null;
+  matchHistory: Array<{
+    id: string;
+    title: string;
+    teamA: string;
+    teamB: string;
+    status: string;
+    inn1: string;
+    inn2: string;
+    result: string | null;
+    completedAt: string | null;
+  }>;
+}
+
+export interface HistoricalRecordsOverview {
+  scope: string;
+  completedMatchesCount: number;
+  topRunScorer: { name: string; team: string; runs: number } | null;
+  topWicketTaker: { name: string; team: string; wickets: number } | null;
+  mostCenturies: { name: string; team: string; count: number } | null;
+  mostFifties: { name: string; team: string; count: number } | null;
+  mostSixes: { name: string; team: string; count: number } | null;
+  mostPotm: { name: string; team: string; count: number } | null;
+  bestBowlingFigures: { name: string; team: string; wickets: number; runs: number } | null;
+  highestTeamTotal: { team: string; runs: number; wickets: number; matchId: string } | null;
+  highestSuccessfulChase: { team: string; target: number; runs: number; matchId: string } | null;
+  longestWinningStreak: { team: string; streak: number } | null;
 }

@@ -6,6 +6,8 @@ import type {
   InningsSummaryRecord,
   LeaderboardEntry,
   MatchCompletedPayload,
+  MatchStartedPayload,
+  NewsArticle,
 } from "../types";
 
 export type ConnectionState = "connecting" | "live" | "reconnecting" | "offline";
@@ -24,6 +26,14 @@ interface UseMatchSocketOptions {
   }) => void;
   onInningsSummary: (summary: InningsSummaryRecord) => void;
   onMatchCompleted?: (payload: MatchCompletedPayload) => void;
+  onMatchStarted?: (payload: MatchStartedPayload) => void;
+  onMatchStatus?: (payload: import("../types").MatchStatusPayload) => void;
+  onChatModerated?: (payload: { messageId: string; hidden: boolean; deleted?: boolean }) => void;
+  onStandingsUpdated?: (payload: {
+    seasonId: string;
+    standings: import("../types").TeamStandingRow[];
+  }) => void;
+  onNewsCreated?: (article: NewsArticle) => void;
   onMatchReset: (loopCount: number) => void;
 }
 
@@ -124,6 +134,44 @@ export function useMatchSocket(options: UseMatchSocketOptions) {
             report: msg.report as MatchCompletedPayload["report"],
             timestamp: String(msg.timestamp ?? new Date().toISOString()),
           });
+        } else if (type === "match_started") {
+          callbacksRef.current.onMatchStarted?.({
+            matchId: String(msg.matchId),
+            matchCycleId: String(msg.matchCycleId),
+            loopCount: Number(msg.loopCount),
+            teamA: String(msg.teamA),
+            teamB: String(msg.teamB),
+            title: String(msg.title),
+            venue: String(msg.venue),
+            toss: msg.toss as MatchStartedPayload["toss"],
+            seq: Number(msg.seq),
+            timestamp: String(msg.timestamp ?? new Date().toISOString()),
+          });
+        } else if (type === "match_status") {
+          callbacksRef.current.onMatchStatus?.({
+            matchId: String(msg.matchId),
+            status: msg.status as import("../types").MatchStatus,
+            reason: msg.reason ? String(msg.reason) : null,
+            simulationMode: msg.simulationMode === "manual" ? "manual" : "auto",
+            simulationIntervalMs: Number(msg.simulationIntervalMs ?? 2500),
+            loopCount: Number(msg.loopCount ?? 1),
+            seq: Number(msg.seq ?? 0),
+            timestamp: String(msg.timestamp ?? new Date().toISOString()),
+          });
+        } else if (type === "chat_moderated") {
+          callbacksRef.current.onChatModerated?.({
+            messageId: String(msg.messageId),
+            hidden: Boolean(msg.hidden),
+            deleted: Boolean(msg.deleted),
+          });
+        } else if (type === "standings_updated") {
+          callbacksRef.current.onStandingsUpdated?.({
+            seasonId: String(msg.seasonId),
+            standings: (msg.standings as import("../types").TeamStandingRow[]) ?? [],
+          });
+        } else if (type === "news_created") {
+          const article = msg.article as NewsArticle | undefined;
+          if (article) callbacksRef.current.onNewsCreated?.(article);
         } else if (type === "match_reset") {
           callbacksRef.current.onMatchReset(Number(msg.loopCount));
         }

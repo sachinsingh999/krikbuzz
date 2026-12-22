@@ -204,9 +204,12 @@ export async function getLeaderboard(matchId: string): Promise<LeaderboardEntry[
             COUNT(p.points_awarded) AS scored_count,
             COUNT(*) FILTER (WHERE p.points_awarded = 10) AS exact_hits,
             COUNT(*) FILTER (WHERE p.points_awarded = 3) AS adjacent_hits
-     FROM predictions p
+     FROM matches m
+     JOIN predictions p
+       ON p.match_id = COALESCE(m.source_match_id, m.id)
+      AND p.loop_count = m.loop_count
      JOIN users u ON u.id = p.user_id
-     WHERE p.match_id = $1
+     WHERE m.id = $1
      GROUP BY p.user_id, u.name
      ORDER BY total_points DESC, exact_hits DESC, scored_count DESC, u.name ASC`,
     [matchId],

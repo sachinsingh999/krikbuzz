@@ -1,11 +1,25 @@
 import { query, withTransaction } from "../db/pool";
-import type { BallEvent, ExtraType, MatchSummary } from "../types";
+import type {
+  BallEvent,
+  ExtraType,
+  MatchStatus,
+  MatchStatusWsEvent,
+  MatchSummary,
+  SimulationMode,
+  UpcomingFixture,
+} from "../types";
 import {
   applyDelivery,
   computeMatchResult,
   getSquadForTeam,
   replayInningsState,
 } from "./cricketEngine";
+import {
+  generateFixtureQueue,
+  getTeamByCode,
+  pickNextFixture,
+  simulateToss,
+} from "./internationalTeams";
 import {
   computeRunRate,
   formatOvers,
@@ -28,7 +42,7 @@ interface MatchRow {
   team_a: string;
   team_b: string;
   overs_limit: number;
-  status: "live" | "completed" | "upcoming";
+  status: MatchStatus;
   innings: number;
   runs: number;
   wickets: number;
@@ -44,6 +58,17 @@ interface MatchRow {
   result?: string | null;
   completed_at?: Date | null;
   source_match_id?: string | null;
+  match_cycle_id?: string | null;
+  venue?: string | null;
+  toss_winner?: string | null;
+  toss_decision?: string | null;
+  toss_summary?: string | null;
+  format?: string | null;
+  scheduled_at?: Date | null;
+  status_reason?: string | null;
+  simulation_mode?: SimulationMode | null;
+  simulation_interval_ms?: number | null;
+  fixture_scheduling_mode?: "auto" | "manual" | null;
 }
 
 interface BallRow {
@@ -97,8 +122,27 @@ export interface MatchResetPayload {
   timestamp: string;
 }
 
+export interface MatchStartedPayload {
+  matchId: string;
+  matchCycleId: string;
+  loopCount: number;
+  teamA: string;
+  teamB: string;
+  title: string;
+  venue: string;
+  toss: {
+    winner: string;
+    decision: "bat" | "bowl";
+    summary: string;
+  };
+  seq: number;
+  timestamp: string;
+}
+
 export interface MatchEngineHooks {
   onMatchReset?: (payload: MatchResetPayload) => void;
+  onMatchStarted?: (payload: MatchStartedPayload) => void;
+  onMatchStatusChanged?: (payload: MatchStatusWsEvent) => void;
   onBallRecorded?: (ball: BallEvent) => void;
   onOverCompleted?: (payload: OverCompletedPayload) => Promise<void> | void;
   onInningsCompleted?: (payload: InningsCompletedPayload) => Promise<void> | void;
@@ -109,6 +153,18 @@ const hooks: MatchEngineHooks = {};
 
 export function registerMatchEngineHooks(nextHooks: Partial<MatchEngineHooks>): void {
   Object.assign(hooks, nextHooks);
+}
+
+export function emitMatchStatusChanged(payload: MatchStatusWsEvent): void {
+  hooks.onMatchStatusChanged?.(payload);
+}
+
+export function emitMatchStarted(payload: MatchStartedPayload): void {
+  hooks.onMatchStarted?.(payload);
+}
+
+export function emitMatchReset(payload: MatchResetPayload): void {
+  hooks.onMatchReset?.(payload);
 }
 
 export function mapBallRowToEvent(row: BallRow): BallEvent {
@@ -146,11 +202,13 @@ export async function listMatches(): Promise<MatchSummary[]> {
             last_seq, loop_count,
             inn1_runs, inn1_wickets, inn1_legal_balls,
             inn2_runs, inn2_wickets, inn2_legal_balls,
-            result, completed_at, source_match_id
+            result, completed_at, source_match_id,
+            match_cycle_id, venue, toss_winner, toss_decision, toss_summary,
+            format, scheduled_at, status_reason, simulation_mode, simulation_interval_ms
      FROM matches
      ORDER BY
        CASE WHEN id = 'demo' THEN 0 ELSE 1 END,
-       CASE status WHEN 'live' THEN 0 WHEN 'upcoming' THEN 1 ELSE 2 END,
+       CASE status WHEN 'live' THEN 0 WHEN 'paused' THEN 0 WHEN 'innings_break' THEN 0 WHEN 'scheduled' THEN 1 WHEN 'upcoming' THEN 1 ELSE 2 END,
        COALESCE(completed_at, updated_at) DESC,
        id ASC`,
   );
@@ -178,6 +236,21 @@ export async function listMatches(): Promise<MatchSummary[]> {
       lastSeq: Number(row.last_seq),
       oversLimit: Number(row.overs_limit),
       loopCount: Number(row.loop_count),
+      matchCycleId: row.match_cycle_id ?? `${row.id}-cycle-${String(row.loop_count).padStart(3, "0")}`,
+      format: row.format ?? "T20",
+      scheduledAt: row.scheduled_at ? new Date(row.scheduled_at).toISOString() : null,
+      statusReason: row.status_reason ?? null,
+      simulationMode: (row.simulation_mode === "manual" ? "manual" : "auto") as SimulationMode,
+      simulationIntervalMs: Number(row.simulation_interval_ms ?? 2500),
+      venue: row.venue ?? null,
+      toss:
+        row.toss_winner && row.toss_summary
+          ? {
+              winner: row.toss_winner,
+              decision: row.toss_decision ?? "bat",
+              summary: row.toss_summary,
+            }
+          : null,
       result: row.result ?? null,
       completedAt: row.completed_at ? new Date(row.completed_at).toISOString() : null,
       inningsScores: [
@@ -219,12 +292,167 @@ export async function getMatchState(matchId: string): Promise<MatchRow | null> {
     `SELECT id, title, team_a, team_b, overs_limit, status, innings, runs, wickets, legal_balls,
             last_seq, loop_count,
             inn1_runs, inn1_wickets, inn1_legal_balls,
-            inn2_runs, inn2_wickets, inn2_legal_balls
+            inn2_runs, inn2_wickets, inn2_legal_balls,
+            match_cycle_id, venue, toss_winner, toss_decision, toss_summary,
+            format, scheduled_at, status_reason, simulation_mode, simulation_interval_ms,
+            fixture_scheduling_mode, result, completed_at
      FROM matches
      WHERE id = $1`,
     [matchId],
   );
   return result.rows[0] ?? null;
+}
+
+export const UPCOMING_QUEUE_SIZE = 5;
+
+async function replenishUpcomingQueueTx(
+  client: Parameters<Parameters<typeof withTransaction>[0]>[0],
+  matchId: string,
+  previousMatchup: { teamA: string; teamB: string },
+  options: { forceAuto?: boolean } = {},
+): Promise<Array<{ position: number; team_a: string; team_b: string; venue: string }>> {
+  const modeRes = await client.query<{ fixture_scheduling_mode: string | null }>(
+    `SELECT fixture_scheduling_mode FROM matches WHERE id = $1`,
+    [matchId],
+  );
+  const schedulingMode = modeRes.rows[0]?.fixture_scheduling_mode === "manual" ? "manual" : "auto";
+
+  const existing = await client.query<{
+    id: string;
+    position: number;
+    team_a: string;
+    team_b: string;
+    venue: string;
+  }>(
+    `SELECT id, position, team_a, team_b, venue
+     FROM upcoming_fixtures
+     WHERE match_id = $1 AND COALESCE(status, 'scheduled') = 'scheduled'
+     ORDER BY position ASC`,
+    [matchId],
+  );
+
+  // In manual scheduling mode, do not auto-insert fixtures beyond what the admin explicitly created.
+  if (schedulingMode === "manual" && !options.forceAuto) {
+    return existing.rows;
+  }
+
+  const recentRes = await client.query<{ team_a: string; team_b: string }>(
+    `SELECT team_a, team_b
+     FROM matches
+     WHERE status = 'completed'
+     ORDER BY completed_at DESC NULLS LAST
+     LIMIT 12`,
+  );
+
+  const rows = [...existing.rows];
+  const rollingRecent = [
+    ...recentRes.rows.map((r) => ({ teamA: r.team_a, teamB: r.team_b })),
+    ...rows.map((r) => ({ teamA: r.team_a, teamB: r.team_b })),
+  ];
+  const lastPrev =
+    rows.length > 0
+      ? { teamA: rows[rows.length - 1].team_a, teamB: rows[rows.length - 1].team_b }
+      : previousMatchup;
+
+  const missing = Math.max(0, UPCOMING_QUEUE_SIZE - rows.length);
+  if (missing > 0) {
+    const generated = generateFixtureQueue({
+      count: missing,
+      initialPrevious: lastPrev,
+      recentPairs: rollingRecent,
+    });
+    const maxPosRes = await client.query<{ max_pos: number | null }>(
+      `SELECT MAX(position) AS max_pos FROM upcoming_fixtures WHERE match_id = $1`,
+      [matchId],
+    );
+    const nextPosBase = Number(maxPosRes.rows[0]?.max_pos ?? 0) + 1;
+    for (let i = 0; i < generated.length; i++) {
+      const f = generated[i];
+      const pos = nextPosBase + i;
+      const ins = await client.query<{
+        id: string;
+        position: number;
+        team_a: string;
+        team_b: string;
+        venue: string;
+      }>(
+        `INSERT INTO upcoming_fixtures (match_id, position, team_a, team_b, venue)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING id, position, team_a, team_b, venue`,
+        [matchId, pos, f.teamA, f.teamB, f.venue],
+      );
+      rows.push(ins.rows[0]);
+    }
+  }
+
+  return rows;
+}
+
+export async function getUpcomingFixtures(
+  matchId = "demo",
+  options: { includeCancelled?: boolean } = {},
+): Promise<UpcomingFixture[]> {
+  const rows = await withTransaction(async (client) => {
+    const mRes = await client.query<{ team_a: string; team_b: string }>(
+      `SELECT team_a, team_b FROM matches WHERE id = $1`,
+      [matchId],
+    );
+    const prev = mRes.rows[0]
+      ? { teamA: mRes.rows[0].team_a, teamB: mRes.rows[0].team_b }
+      : { teamA: "IND", teamB: "AUS" };
+    await replenishUpcomingQueueTx(client, matchId, prev);
+    const full = await client.query<{
+      id: string;
+      position: number;
+      team_a: string;
+      team_b: string;
+      venue: string;
+      format: string | null;
+      overs_limit: number | null;
+      scheduled_at: Date | null;
+      status: string | null;
+      toss_winner: string | null;
+      toss_decision: string | null;
+      team_a_captain: string | null;
+      team_b_captain: string | null;
+      team_a_xi: string[] | null;
+      team_b_xi: string[] | null;
+      team_a_bowlers: string[] | null;
+      team_b_bowlers: string[] | null;
+    }>(
+      `SELECT id, position, team_a, team_b, venue, format, overs_limit, scheduled_at, status,
+              toss_winner, toss_decision, team_a_captain, team_b_captain,
+              team_a_xi, team_b_xi, team_a_bowlers, team_b_bowlers
+       FROM upcoming_fixtures
+       WHERE match_id = $1
+         ${options.includeCancelled ? "" : "AND COALESCE(status, 'scheduled') = 'scheduled'"}
+       ORDER BY position ASC`,
+      [matchId],
+    );
+    return full.rows;
+  });
+
+  return rows.map((r, idx) => ({
+    id: r.id,
+    position: idx + 1,
+    teamA: r.team_a,
+    teamB: r.team_b,
+    teamAName: getTeamByCode(r.team_a).name,
+    teamBName: getTeamByCode(r.team_b).name,
+    venue: r.venue,
+    format: r.format ?? "T20",
+    oversLimit: Number(r.overs_limit ?? 20),
+    scheduledAt: r.scheduled_at ? new Date(r.scheduled_at).toISOString() : null,
+    status: r.status === "cancelled" ? "cancelled" : "scheduled",
+    tossWinner: r.toss_winner ?? null,
+    tossDecision: r.toss_decision === "bowl" ? "bowl" : r.toss_decision === "bat" ? "bat" : null,
+    teamACaptain: r.team_a_captain ?? null,
+    teamBCaptain: r.team_b_captain ?? null,
+    teamAXi: Array.isArray(r.team_a_xi) ? r.team_a_xi : null,
+    teamBXi: Array.isArray(r.team_b_xi) ? r.team_b_xi : null,
+    teamABowlers: Array.isArray(r.team_a_bowlers) ? r.team_a_bowlers : null,
+    teamBBowlers: Array.isArray(r.team_b_bowlers) ? r.team_b_bowlers : null,
+  }));
 }
 
 export async function getBallsSince(matchId: string, since: number): Promise<BallEvent[]> {
@@ -273,6 +501,7 @@ export class MatchNotFoundError extends Error {
 export interface RecordBallResult {
   ball: BallEvent;
   reset?: MatchResetPayload;
+  started?: MatchStartedPayload;
   overCompleted?: OverCompletedPayload;
   inningsCompleted?: InningsCompletedPayload;
   matchCompleted?: MatchCompletedPayload;
@@ -292,7 +521,8 @@ export async function recordBall(
       `SELECT id, title, team_a, team_b, overs_limit, status, innings, runs, wickets, legal_balls,
               last_seq, loop_count,
               inn1_runs, inn1_wickets, inn1_legal_balls,
-              inn2_runs, inn2_wickets, inn2_legal_balls
+              inn2_runs, inn2_wickets, inn2_legal_balls,
+              match_cycle_id, venue, toss_winner, toss_decision, toss_summary
        FROM matches
        WHERE id = $1
        FOR UPDATE`,
@@ -304,6 +534,14 @@ export async function recordBall(
       throw new MatchNotFoundError(matchId);
     }
 
+    let teamA = match.team_a;
+    let teamB = match.team_b;
+    let title = match.title;
+    let matchCycleId = match.match_cycle_id ?? `${matchId}-cycle-${String(match.loop_count).padStart(3, "0")}`;
+    let venue = match.venue ?? null;
+    let tossWinner = match.toss_winner ?? null;
+    let tossDecision = match.toss_decision ?? null;
+    let tossSummary = match.toss_summary ?? null;
     let loopCount = Number(match.loop_count);
     let innings = Number(match.innings);
     let inn1Runs = Number(match.inn1_runs ?? 0);
@@ -314,40 +552,111 @@ export async function recordBall(
     let inn2LegalBalls = Number(match.inn2_legal_balls ?? 0);
     const prevSeq = Number(match.last_seq);
     let reset: MatchResetPayload | undefined;
+    let started: MatchStartedPayload | undefined;
 
-    if (match.status === "completed") {
+    if (match.status === "completed" || match.status === "abandoned") {
+      loopCount += 1;
+      innings = 1;
+      inn1Runs = 0;
+      inn1Wickets = 0;
+      inn1LegalBalls = 0;
+      inn2Runs = 0;
+      inn2Wickets = 0;
+      inn2LegalBalls = 0;
+
+      // Rotate to next scheduled international fixture for `demo` (keeps public match ID `demo`, monotonic `seq`).
       if (options.loopOnComplete || matchId === "demo") {
-        loopCount += 1;
-        innings = 1;
-        inn1Runs = 0;
-        inn1Wickets = 0;
-        inn1LegalBalls = 0;
-        inn2Runs = 0;
-        inn2Wickets = 0;
-        inn2LegalBalls = 0;
-        reset = {
-          matchId,
-          loopCount,
-          seq: prevSeq,
-          timestamp: new Date().toISOString(),
+        const queued = await client.query<{
+          id: string;
+          team_a: string;
+          team_b: string;
+          venue: string;
+          format: string | null;
+          overs_limit: number | null;
+          toss_winner: string | null;
+          toss_decision: string | null;
+        }>(
+          `SELECT id, team_a, team_b, venue, format, overs_limit, toss_winner, toss_decision
+           FROM upcoming_fixtures
+           WHERE match_id = $1 AND COALESCE(status, 'scheduled') = 'scheduled'
+           ORDER BY position ASC
+           LIMIT 1`,
+          [matchId],
+        );
+
+        let nextFixture: {
+          teamA: string;
+          teamB: string;
+          venue: string;
+          tossWinner?: string | null;
+          tossDecision?: string | null;
         };
-      } else {
-        // Re-open match if admin explicitly simulates past completion
-        innings = 1;
-        inn1Runs = 0;
-        inn1Wickets = 0;
-        inn1LegalBalls = 0;
-        inn2Runs = 0;
-        inn2Wickets = 0;
-        inn2LegalBalls = 0;
-        loopCount += 1;
-        reset = {
+        if (queued.rows[0]) {
+          await client.query(`DELETE FROM upcoming_fixtures WHERE id = $1`, [queued.rows[0].id]);
+          nextFixture = {
+            teamA: queued.rows[0].team_a,
+            teamB: queued.rows[0].team_b,
+            venue: queued.rows[0].venue,
+            tossWinner: queued.rows[0].toss_winner,
+            tossDecision: queued.rows[0].toss_decision,
+          };
+        } else {
+          nextFixture = pickNextFixture({
+            previousMatchup: { teamA: match.team_a, teamB: match.team_b },
+          });
+        }
+
+        const toss =
+          nextFixture.tossWinner &&
+          (nextFixture.tossDecision === "bat" || nextFixture.tossDecision === "bowl") &&
+          (nextFixture.tossWinner === nextFixture.teamA || nextFixture.tossWinner === nextFixture.teamB)
+            ? (() => {
+                const winner = nextFixture.tossWinner!;
+                const loser = winner === nextFixture.teamA ? nextFixture.teamB : nextFixture.teamA;
+                const decision = nextFixture.tossDecision as "bat" | "bowl";
+                const battingFirst = decision === "bat" ? winner : loser;
+                const bowlingFirst = decision === "bat" ? loser : winner;
+                return {
+                  winner,
+                  decision,
+                  battingFirst,
+                  bowlingFirst,
+                  summary: `${getTeamByCode(winner).name} won the toss and opted to ${decision} first`,
+                };
+              })()
+            : simulateToss(nextFixture.teamA, nextFixture.teamB);
+        teamA = toss.battingFirst;
+        teamB = toss.bowlingFirst;
+        venue = nextFixture.venue;
+        tossWinner = toss.winner;
+        tossDecision = toss.decision;
+        tossSummary = toss.summary;
+        matchCycleId = `${matchId}-cycle-${String(loopCount).padStart(3, "0")}`;
+        title = `${getTeamByCode(teamA).name} vs ${getTeamByCode(teamB).name} — Live T20`;
+
+        await replenishUpcomingQueueTx(client, matchId, { teamA, teamB });
+
+        const nowIso = new Date().toISOString();
+        started = {
           matchId,
+          matchCycleId,
           loopCount,
+          teamA,
+          teamB,
+          title,
+          venue,
+          toss: { winner: toss.winner, decision: toss.decision, summary: toss.summary },
           seq: prevSeq,
-          timestamp: new Date().toISOString(),
+          timestamp: nowIso,
         };
       }
+
+      reset = {
+        matchId,
+        loopCount,
+        seq: prevSeq,
+        timestamp: new Date().toISOString(),
+      };
     }
 
     // Replay current innings state through pure CricketEngine to enforce
@@ -368,8 +677,8 @@ export async function recordBall(
       [matchId, loopCount, innings],
     );
 
-    const battingTeam = innings === 1 ? match.team_a : match.team_b;
-    const bowlingTeam = innings === 1 ? match.team_b : match.team_a;
+    const battingTeam = innings === 1 ? teamA : teamB;
+    const bowlingTeam = innings === 1 ? teamB : teamA;
     const target = innings === 2 ? inn1Runs + 1 : null;
 
     const engineState = replayInningsState({
@@ -389,6 +698,14 @@ export async function recordBall(
       })),
     });
 
+    // On a match transition ball, ALWAYS use the newly rotated team's opener & opening bowler!
+    const validBatter = reset
+      ? engineState.striker
+      : input.batter;
+    const validBowler = reset
+      ? engineState.currentBowler
+      : input.bowler;
+
     const applied = applyDelivery(engineState, {
       runsOffBat: input.runsOffBat,
       extraType: input.extraType,
@@ -396,8 +713,8 @@ export async function recordBall(
       completedRuns: input.completedRuns,
       isWicket: input.isWicket,
       wicketType: input.wicketType,
-      batter: input.batter,
-      bowler: input.bowler,
+      batter: validBatter,
+      bowler: validBowler,
     });
 
     const d = applied.delivery;
@@ -487,9 +804,9 @@ export async function recordBall(
     const matchResult =
       isInningsComplete && innings === 2
         ? computeMatchResult({
-            teamA: match.team_a,
+            teamA,
             inn1Runs,
-            teamB: match.team_b,
+            teamB,
             inn2Runs: nextRuns,
             inn2Wickets: nextWickets,
           }).summary
@@ -497,7 +814,10 @@ export async function recordBall(
 
     await client.query(
       `UPDATE matches
-       SET status = $2,
+       SET title = $16,
+           team_a = $17,
+           team_b = $18,
+           status = $2,
            innings = $3,
            runs = $4,
            wickets = $5,
@@ -511,6 +831,11 @@ export async function recordBall(
            inn2_wickets = $13,
            inn2_legal_balls = $14,
            result = $15,
+           match_cycle_id = $19,
+           venue = $20,
+           toss_winner = $21,
+           toss_decision = $22,
+           toss_summary = $23,
            completed_at = CASE WHEN $2 = 'completed' THEN NOW() ELSE NULL END,
            updated_at = NOW()
        WHERE id = $1`,
@@ -530,6 +855,14 @@ export async function recordBall(
         inn2Wickets,
         inn2LegalBalls,
         matchResult,
+        title,
+        teamA,
+        teamB,
+        matchCycleId,
+        venue,
+        tossWinner,
+        tossDecision,
+        tossSummary,
       ],
     );
 
@@ -537,22 +870,23 @@ export async function recordBall(
     let archiveMatchId: string | null = null;
     if (nextMatchStatus === "completed" && matchId === "demo") {
       archiveMatchId = `${matchId}-match-${String(loopCount).padStart(3, "0")}`;
-      const archiveTitle = `${match.team_a} vs ${match.team_b} — Match #${loopCount}`;
+      const archiveTitle = `${getTeamByCode(teamA).name} vs ${getTeamByCode(teamB).name} — Match #${loopCount}`;
       await client.query(
         `INSERT INTO matches (
            id, title, team_a, team_b, overs_limit, status, innings,
            runs, wickets, legal_balls, last_seq, loop_count,
            inn1_runs, inn1_wickets, inn1_legal_balls,
            inn2_runs, inn2_wickets, inn2_legal_balls,
-           result, completed_at, source_match_id
+           result, completed_at, source_match_id,
+           match_cycle_id, venue, toss_winner, toss_decision, toss_summary
          )
-         VALUES ($1,$2,$3,$4,$5,'completed',2,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,NOW(),$18)
+         VALUES ($1,$2,$3,$4,$5,'completed',2,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,NOW(),$18,$19,$20,$21,$22,$23)
          ON CONFLICT (id) DO NOTHING`,
         [
           archiveMatchId,
           archiveTitle,
-          match.team_a,
-          match.team_b,
+          teamA,
+          teamB,
           Number(match.overs_limit),
           nextRuns,
           nextWickets,
@@ -567,6 +901,11 @@ export async function recordBall(
           inn2LegalBalls,
           matchResult,
           matchId,
+          matchCycleId,
+          venue,
+          tossWinner,
+          tossDecision,
+          tossSummary,
         ],
       );
     }
@@ -584,6 +923,7 @@ export async function recordBall(
     return {
       ball,
       reset,
+      started,
       overCompleted: shouldScoreOver
         ? { matchId, loopCount, innings, over: overNumber }
         : undefined,
@@ -597,9 +937,12 @@ export async function recordBall(
     };
   });
 
-  // Broadcast ball immediately after commit (zero delay on live WS feed).
+  // Broadcast transition & ball immediately after commit (zero delay on live WS feed).
   if (result.reset) {
     hooks.onMatchReset?.(result.reset);
+  }
+  if (result.started) {
+    hooks.onMatchStarted?.(result.started);
   }
   hooks.onBallRecorded?.(result.ball);
 

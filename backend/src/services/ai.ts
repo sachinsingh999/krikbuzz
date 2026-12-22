@@ -10,6 +10,59 @@ export interface GenerateTextOptions {
 
 type Provider = "gemini" | "groq";
 
+interface AiCallEntry {
+  provider: Provider;
+  ok: boolean;
+  latencyMs: number;
+  error?: string;
+  timestamp: string;
+}
+
+const AI_HISTORY_LIMIT = 40;
+const aiHistory: AiCallEntry[] = [];
+let aiTotalCalls = 0;
+let aiSuccessCount = 0;
+let aiFailureCount = 0;
+let aiLastError: string | null = null;
+let aiLastCallAt: string | null = null;
+
+function recordAiCall(entry: AiCallEntry): void {
+  aiTotalCalls += 1;
+  if (entry.ok) aiSuccessCount += 1;
+  else {
+    aiFailureCount += 1;
+    aiLastError = entry.error ?? "Unknown error";
+  }
+  aiLastCallAt = entry.timestamp;
+  aiHistory.unshift(entry);
+  if (aiHistory.length > AI_HISTORY_LIMIT) aiHistory.length = AI_HISTORY_LIMIT;
+}
+
+export function getAiTelemetry() {
+  const activeProvider = resolveProvider();
+  const avgLatencyMs =
+    aiHistory.length > 0
+      ? Math.round(aiHistory.reduce((sum, e) => sum + e.latencyMs, 0) / aiHistory.length)
+      : 0;
+  return {
+    configured: Boolean(activeProvider),
+    activeProvider,
+    model:
+      activeProvider === "groq"
+        ? env.groqModel
+        : activeProvider === "gemini"
+          ? env.geminiModel
+          : null,
+    totalCalls: aiTotalCalls,
+    successCount: aiSuccessCount,
+    failureCount: aiFailureCount,
+    avgLatencyMs,
+    lastError: aiLastError,
+    lastCallAt: aiLastCallAt,
+    recentCalls: aiHistory.slice(0, 15),
+  };
+}
+
 function resolveProvider(): Provider | null {
   if (env.aiProvider === "groq" && env.groqApiKey) return "groq";
   if (env.aiProvider === "gemini" && env.geminiApiKey) return "gemini";
@@ -127,7 +180,17 @@ export async function generateAiText(
 ): Promise<string | null> {
   const provider = resolveProvider();
   if (!provider) return null;
-  return provider === "groq"
-    ? callGroq(prompt, options)
-    : callGemini(prompt, options);
+  const startedAt = Date.now();
+  const result =
+    provider === "groq"
+      ? await callGroq(prompt, options)
+      : await callGemini(prompt, options);
+  recordAiCall({
+    provider,
+    ok: result !== null,
+    latencyMs: Date.now() - startedAt,
+    ...(result === null ? { error: `${provider} returned null or timed out` } : {}),
+    timestamp: new Date().toISOString(),
+  });
+  return result;
 }

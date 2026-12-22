@@ -2,7 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { query } from "../db/pool";
 import { requireAuth, type AuthenticatedRequest } from "../middleware/auth";
-import { matchExists } from "../services/matchEngine";
+import { getMatchState, matchExists } from "../services/matchEngine";
 import { moderateChatMessage } from "../services/moderation";
 import { checkRateLimit } from "../services/rateLimit";
 import { broadcastToMatch } from "../ws/hub";
@@ -56,10 +56,14 @@ chatRouter.get("/:id/chat", async (req, res, next) => {
     const result = await query<ChatRow>(
       `SELECT id, match_id, user_id, user_name, text, created_at
        FROM (
-         SELECT id, match_id, user_id, user_name, text, created_at
-         FROM chat_messages
-         WHERE match_id = $1
-         ORDER BY created_at DESC
+         SELECT c.id, c.match_id, c.user_id, c.user_name, c.text, c.created_at
+         FROM matches m
+         JOIN chat_messages c
+           ON c.match_id = COALESCE(m.source_match_id, m.id)
+          AND c.loop_count = m.loop_count
+         WHERE m.id = $1
+           AND COALESCE(c.is_hidden, FALSE) = FALSE
+         ORDER BY c.created_at DESC
          LIMIT $2
        ) recent
        ORDER BY created_at ASC`,
@@ -104,8 +108,8 @@ chatRouter.post(
     }
 
     try {
-      const exists = await matchExists(matchId);
-      if (!exists) {
+      const match = await getMatchState(matchId);
+      if (!match) {
         res.status(404).json({ error: "Match not found" });
         return;
       }
@@ -120,12 +124,12 @@ chatRouter.post(
         return;
       }
 
-      // 3. Persist & broadcast live over WebSocket.
+      // 3. Persist (scoped by loop_count so fresh matches have isolated chat while preserving history) & broadcast live.
       const inserted = await query<ChatRow>(
-        `INSERT INTO chat_messages (match_id, user_id, user_name, text)
-         VALUES ($1, $2, $3, $4)
+        `INSERT INTO chat_messages (match_id, loop_count, user_id, user_name, text)
+         VALUES ($1, $2, $3, $4, $5)
          RETURNING id, match_id, user_id, user_name, text, created_at`,
-        [matchId, user.id, user.name, parsed.data.text],
+        [matchId, Number(match.loop_count), user.id, user.name, parsed.data.text],
       );
 
       const message = mapChatRow(inserted.rows[0]);
@@ -143,6 +147,38 @@ chatRouter.post(
       });
 
       res.status(201).json({ message });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+// POST /api/matches/:id/chat/:messageId/report (authenticated fan flags abusive message)
+chatRouter.post(
+  "/:id/chat/:messageId/report",
+  requireAuth,
+  async (req: AuthenticatedRequest, res, next) => {
+    const messageId = String(req.params.messageId);
+    const reason =
+      typeof req.body?.reason === "string" && req.body.reason.trim()
+        ? req.body.reason.trim().slice(0, 200)
+        : "Reported by fan";
+    try {
+      const upd = await query<{ id: string }>(
+        `UPDATE chat_messages
+         SET is_reported = TRUE,
+             report_reason = $2,
+             reported_by = $3,
+             reported_at = NOW()
+         WHERE id = $1
+         RETURNING id`,
+        [messageId, reason, req.user!.id],
+      );
+      if (!upd.rows[0]) {
+        res.status(404).json({ error: "Message not found" });
+        return;
+      }
+      res.json({ ok: true, id: messageId });
     } catch (err) {
       next(err);
     }

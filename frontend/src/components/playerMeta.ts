@@ -1,3 +1,5 @@
+import type { InternationalTeam, TeamPlayer } from "../types";
+
 const BATTER_STYLES: Record<string, string> = {
   "Rohit Sharma": "RHB",
   "Yashasvi Jaiswal": "LHB",
@@ -38,14 +40,6 @@ const BOWLER_STYLES: Record<string, string> = {
   "Marcus Stoinis": "RM",
 };
 
-export function getBatterStyle(name: string): string {
-  return BATTER_STYLES[name] ?? "BAT";
-}
-
-export function getBowlerStyle(name: string): string {
-  return BOWLER_STYLES[name] ?? "BOWL";
-}
-
 export const TEAM_LINEUPS: Record<string, readonly string[]> = {
   IND: [
     "Rohit Sharma",
@@ -75,6 +69,40 @@ export const TEAM_LINEUPS: Record<string, readonly string[]> = {
   ],
 };
 
+const dynamicCatalog = new Map<string, InternationalTeam>();
+
+/** Hydrates the frontend lineup helper from GET /api/teams (single source of truth). */
+export function registerTeamsCatalog(teams: InternationalTeam[]): void {
+  dynamicCatalog.clear();
+  for (const t of teams) {
+    dynamicCatalog.set(t.code.toUpperCase(), t);
+  }
+}
+
+export function getTeamInfo(code: string): InternationalTeam | null {
+  return dynamicCatalog.get(code.toUpperCase()) ?? null;
+}
+
+export function getTeamPlayers(code: string): TeamPlayer[] {
+  const team = dynamicCatalog.get(code.toUpperCase());
+  if (!team) return [];
+  return [...team.players].sort((a, b) => a.battingOrder - b.battingOrder);
+}
+
+export function getBatterStyle(name: string): string {
+  return BATTER_STYLES[name] ?? "BAT";
+}
+
+export function getBowlerStyle(name: string): string {
+  return BOWLER_STYLES[name] ?? "BOWL";
+}
+
 export function getTeamBattingLineup(team: string): readonly string[] {
+  const dynamic = dynamicCatalog.get(team.toUpperCase());
+  if (dynamic) {
+    return [...dynamic.players]
+      .sort((a, b) => a.battingOrder - b.battingOrder)
+      .map((p) => p.name);
+  }
   return TEAM_LINEUPS[team.toUpperCase()] ?? TEAM_LINEUPS.IND;
 }

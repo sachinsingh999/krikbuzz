@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { MessageSquare, Send, ShieldAlert } from "lucide-react";
+import { Flag, MessageSquare, Send, ShieldAlert } from "lucide-react";
 import { api, ApiError } from "../api/client";
 import type { ChatMessage, User } from "../types";
 
@@ -116,6 +116,22 @@ export function ChatTab({
                   <div className="mb-0.5 flex items-center gap-1.5 px-1 text-[10px] text-slate-500">
                     <span className="font-semibold">{isMe ? "You" : m.userName}</span>
                     <span className="tabular-nums text-slate-400">{formatTime(m.createdAt)}</span>
+                    {!isMe && user && token && (
+                      <button
+                        type="button"
+                        title="Report message"
+                        aria-label="Report message"
+                        onClick={() => {
+                          void api
+                            .reportChatMessage(matchId, m.id, "Flagged in fan chat", token)
+                            .then(() => setError({ text: "Message reported for admin review." }))
+                            .catch(() => {});
+                        }}
+                        className="ml-1 text-slate-400 hover:text-[#DC2626]"
+                      >
+                        <Flag className="h-2.5 w-2.5" />
+                      </button>
+                    )}
                   </div>
                   <div
                     className={`rounded-md px-3.5 py-2 text-xs leading-relaxed ${

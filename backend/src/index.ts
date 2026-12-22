@@ -3,18 +3,32 @@ import cors from "cors";
 import express from "express";
 import { env } from "./config/env";
 import { pool } from "./db/pool";
+import { adminRouter } from "./routes/admin";
 import { askRouter } from "./routes/ask";
 import { authRouter } from "./routes/auth";
 import { chatRouter } from "./routes/chat";
 import { healthRouter } from "./routes/health";
 import { matchesRouter } from "./routes/matches";
+import { newsRouter } from "./routes/news";
 import { predictionsRouter } from "./routes/predictions";
+import { standingsRouter } from "./routes/standings";
+import { loadTeamsOverridesFromDb } from "./services/adminControls";
 import { generateAndBroadcastCommentary } from "./services/commentary";
 import { generateAndStoreInningsSummary } from "./services/inningsSummary";
+import { listInternationalTeams } from "./services/internationalTeams";
 import { registerMatchEngineHooks } from "./services/matchEngine";
+import {
+  backfillMatchReportNews,
+  processBallForNews,
+  processMatchCompletedNews,
+} from "./services/newsService";
 import { generateAndStorePostMatchReport } from "./services/postMatchService";
 import { scoreCompletedOver } from "./services/predictions";
 import { startDemoSimulator, stopDemoSimulator } from "./services/simulator";
+import {
+  applyMatchResultToStandings,
+  backfillStandingsFromCompletedMatches,
+} from "./services/standingsService";
 import { attachWebSocketHub, broadcastToMatch, closeWebSocketHub } from "./ws/hub";
 
 const app = express();
@@ -25,6 +39,12 @@ app.use(express.json());
 // Required contract routes
 app.use("/api/health", healthRouter);
 app.use("/api/auth", authRouter);
+app.use("/api/admin", adminRouter);
+app.get("/api/teams", (_req, res) => {
+  res.json({ teams: listInternationalTeams() });
+});
+app.use("/api/news", newsRouter);
+app.use("/api/standings", standingsRouter);
 app.use("/api/matches", matchesRouter);
 app.use("/api/matches", predictionsRouter);
 app.use("/api/matches", chatRouter);
@@ -65,11 +85,33 @@ registerMatchEngineHooks({
       timestamp: reset.timestamp,
     });
   },
+  onMatchStarted: (started) => {
+    broadcastToMatch(started.matchId, {
+      type: "match_started",
+      matchId: started.matchId,
+      matchCycleId: started.matchCycleId,
+      loopCount: started.loopCount,
+      teamA: started.teamA,
+      teamB: started.teamB,
+      title: started.title,
+      venue: started.venue,
+      toss: started.toss,
+      seq: started.seq,
+      timestamp: started.timestamp,
+    });
+  },
+  onMatchStatusChanged: (event) => {
+    broadcastToMatch(event.matchId, event);
+  },
   onBallRecorded: (ball) => {
     broadcastToMatch(ball.matchId, ball);
     // Async non-blocking commentary (never slows down live ball fan-out).
     void generateAndBroadcastCommentary(ball).catch((err) => {
       console.error("[commentary] error:", err instanceof Error ? err.message : err);
+    });
+    // Async non-blocking milestone detection & news publishing.
+    void processBallForNews(ball).catch((err) => {
+      console.error("[news] error:", err instanceof Error ? err.message : err);
     });
   },
   onOverCompleted: async (payload) => {
@@ -88,12 +130,38 @@ registerMatchEngineHooks({
     await generateAndStoreInningsSummary(payload);
   },
   onMatchCompleted: async (payload) => {
-    await generateAndStorePostMatchReport({
+    const report = await generateAndStorePostMatchReport({
       matchId: payload.matchId,
       loopCount: payload.loopCount,
       archiveMatchId: payload.archiveMatchId,
       broadcast: true,
     });
+    if (report) {
+      await processMatchCompletedNews(report);
+      // Idempotently update team standings & broadcast live `standings_updated` event.
+      const matchKey = report.archiveMatchId ?? `${payload.matchId}-cycle-${payload.loopCount}`;
+      const standingsRes = await applyMatchResultToStandings(matchKey, {
+        teamA: report.result.teamA.team,
+        teamB: report.result.teamB.team,
+        inn1Runs: report.result.teamA.runs,
+        inn1Wickets: report.result.teamA.wickets,
+        inn1LegalBalls: report.result.teamA.legalBalls,
+        inn2Runs: report.result.teamB.runs,
+        inn2Wickets: report.result.teamB.wickets,
+        inn2LegalBalls: report.result.teamB.legalBalls,
+        oversLimit: report.oversLimit,
+        winner: report.result.winner,
+      });
+      if (standingsRes.applied) {
+        broadcastToMatch(payload.matchId, {
+          type: "standings_updated",
+          matchId: payload.matchId,
+          seasonId: standingsRes.seasonId,
+          standings: standingsRes.standings,
+          timestamp: new Date().toISOString(),
+        });
+      }
+    }
   },
 });
 
@@ -106,6 +174,15 @@ server.listen(env.port, () => {
 
   if (env.simulatorEnabled && pool) {
     startDemoSimulator(env.simulatorIntervalMs);
+  }
+  if (pool) {
+    void loadTeamsOverridesFromDb().catch((err) => {
+      console.warn("[teams] override load skipped:", err instanceof Error ? err.message : err);
+    });
+    void backfillStandingsFromCompletedMatches().catch((err) => {
+      console.warn("[standings] backfill skipped:", err instanceof Error ? err.message : err);
+    });
+    void backfillMatchReportNews().catch(() => {});
   }
 });
 

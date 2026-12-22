@@ -4,11 +4,13 @@ import { requireAdmin, requireAuth } from "../middleware/auth";
 import {
   getBallsSince,
   getCurrentLoopBalls,
+  getUpcomingFixtures,
   listMatches,
   matchExists,
   MatchNotFoundError,
 } from "../services/matchEngine";
-import { simulateOneBall } from "../services/simulator";
+import { listInternationalTeams } from "../services/internationalTeams";
+import { executeSingleDeliverySafe } from "../services/simulator";
 
 export const matchesRouter = Router();
 
@@ -30,6 +32,22 @@ matchesRouter.get("/", async (_req, res, next) => {
   try {
     const matches = await listMatches();
     res.json({ matches });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/matches/teams/all (20 international demo teams & squads)
+matchesRouter.get("/teams/all", (_req, res) => {
+  res.json({ teams: listInternationalTeams() });
+});
+
+// GET /api/matches/:id/upcoming (rotation queue of upcoming international fixtures)
+matchesRouter.get("/:id/upcoming", async (req, res, next) => {
+  const matchId = String(req.params.id);
+  try {
+    const fixtures = await getUpcomingFixtures(matchId);
+    res.json({ fixtures });
   } catch (err) {
     next(err);
   }
@@ -83,7 +101,7 @@ matchesRouter.post("/:id/simulate", requireAuth, requireAdmin, async (req, res, 
   try {
     const simulatedBalls = [];
     for (let i = 0; i < count; i += 1) {
-      const result = await simulateOneBall(
+      const result = await executeSingleDeliverySafe(
         matchId,
         hasOverride ? override : undefined,
         { loopOnComplete: matchId === "demo" },

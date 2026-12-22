@@ -28,6 +28,7 @@ interface UserRow {
   password_hash: string;
   name: string;
   role: UserRole;
+  is_banned?: boolean;
 }
 
 function toAuthUser(row: Pick<UserRow, "id" | "email" | "name" | "role">): AuthUser {
@@ -97,7 +98,7 @@ authRouter.post("/login", async (req, res, next) => {
 
   try {
     const result = await query<UserRow>(
-      `SELECT id, email, password_hash, name, role
+      `SELECT id, email, password_hash, name, role, COALESCE(is_banned, FALSE) AS is_banned
        FROM users
        WHERE email = $1
        LIMIT 1`,
@@ -107,6 +108,11 @@ authRouter.post("/login", async (req, res, next) => {
     const row = result.rows[0];
     if (!row) {
       res.status(401).json({ error: "Invalid email or password" });
+      return;
+    }
+
+    if (row.is_banned) {
+      res.status(403).json({ error: "Your account has been suspended by an administrator" });
       return;
     }
 

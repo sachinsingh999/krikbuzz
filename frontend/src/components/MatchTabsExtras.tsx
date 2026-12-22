@@ -1,20 +1,28 @@
 import { useState } from "react";
-import { BarChart3, Clock, Shield, Trophy, Users } from "lucide-react";
-import type { BallEvent, MatchStatsSnapshot, MatchSummary } from "../types";
+import { BarChart3, Calendar, Clock, Shield, Trophy, Users } from "lucide-react";
+import type { BallEvent, MatchStatsSnapshot, MatchSummary, UpcomingFixture } from "../types";
 import { ballBadge } from "./ballBadge";
-import { getBatterStyle, getBowlerStyle, getTeamBattingLineup } from "./playerMeta";
+import {
+  getBatterStyle,
+  getBowlerStyle,
+  getTeamBattingLineup,
+  getTeamInfo,
+  getTeamPlayers,
+} from "./playerMeta";
 import { TeamFlag } from "./TeamAssets";
 
 export function InfoTab({
   match,
   allMatches,
   stats,
+  upcomingFixtures = [],
   selectedMatchId,
   onSelectMatch,
 }: {
   match: MatchSummary | null;
   allMatches: MatchSummary[];
   stats: MatchStatsSnapshot | null;
+  upcomingFixtures?: UpcomingFixture[];
   selectedMatchId?: string;
   onSelectMatch?: (matchId: string) => void;
 }) {
@@ -33,15 +41,20 @@ export function InfoTab({
 
         <dl className="divide-y divide-[#E2E8F0] text-xs dark:divide-[#30363D]">
           {[
-            { label: "Match", value: match?.title ?? "India vs Australia — Live Demo" },
+            { label: "Match", value: match?.title ?? "International T20 — Live" },
+            ...(match?.venue ? [{ label: "Venue", value: match.venue }] : []),
+            ...(match?.toss?.summary ? [{ label: "Toss", value: match.toss.summary }] : []),
             { label: "Format", value: `T${oversLimit} (${oversLimit} overs per side)` },
             { label: "Status", value: (match?.status ?? "live").toUpperCase() },
             { label: "Powerplay", value: "Overs 1–6 (max 2 fielders outside circle)" },
             { label: "Bowler Limit", value: "Max 4 overs (24 legal balls) per bowler" },
-            { label: "Cycle / Seq", value: `Loop #${stats?.loopCount ?? match?.loopCount ?? 1} · Seq #${match?.lastSeq ?? 0}` },
+            {
+              label: "Cycle / Seq",
+              value: `${match?.matchCycleId ?? `Loop #${stats?.loopCount ?? match?.loopCount ?? 1}`} · Seq #${match?.lastSeq ?? 0}`,
+            },
           ].map((row) => (
             <div key={row.label} className="flex items-center justify-between gap-4 px-4 py-2.5">
-              <dt className="font-medium text-[#64748B] dark:text-[#94A3B8]">{row.label}</dt>
+              <dt className="shrink-0 font-medium text-[#64748B] dark:text-[#94A3B8]">{row.label}</dt>
               <dd className="text-right font-semibold tabular-nums text-[#111827] dark:text-[#F8FAFC]">
                 {row.value}
               </dd>
@@ -49,6 +62,44 @@ export function InfoTab({
           ))}
         </dl>
       </section>
+
+      {upcomingFixtures.length > 0 && (
+        <section className="editorial-card overflow-hidden">
+          <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-3 dark:border-[#30363D]">
+            <div className="flex items-center gap-2">
+              <Calendar className="h-4 w-4 text-[#DC2626] dark:text-[#EF4444]" aria-hidden="true" />
+              <h3 className="text-[14px] font-bold text-[#111827] dark:text-[#F8FAFC]">
+                Upcoming Fixtures
+              </h3>
+            </div>
+            <span className="text-[11px] font-semibold tabular-nums text-[#64748B] dark:text-[#94A3B8]">
+              Next {upcomingFixtures.length}
+            </span>
+          </div>
+
+          <ul className="divide-y divide-[#E2E8F0] dark:divide-[#30363D]">
+            {upcomingFixtures.map((fix) => (
+              <li key={`${fix.position}-${fix.teamA}-${fix.teamB}`} className="px-4 py-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-bold text-[#111827] dark:text-[#F8FAFC]">
+                    <TeamFlag team={fix.teamA} size={18} />
+                    <span>{fix.teamA}</span>
+                    <span className="text-[10.5px] font-medium text-[#64748B]">vs</span>
+                    <TeamFlag team={fix.teamB} size={18} />
+                    <span>{fix.teamB}</span>
+                  </div>
+                  <span className="text-[10.5px] font-semibold uppercase tracking-wide text-[#64748B] dark:text-[#94A3B8]">
+                    #{fix.position} in queue
+                  </span>
+                </div>
+                <p className="mt-1 truncate text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                  {fix.teamAName} vs {fix.teamBName} · {fix.venue}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {completed.length > 0 && (
         <section className="editorial-card overflow-hidden">
@@ -123,7 +174,23 @@ export function SquadsTab({ stats }: { stats: MatchStatsSnapshot | null }) {
   const [selectedTeam, setSelectedTeam] = useState<string>(teamA);
   const activeTeam = selectedTeam === teamB ? teamB : teamA;
   const lineup = getTeamBattingLineup(activeTeam);
+  const teamPlayers = getTeamPlayers(activeTeam);
+  const teamMeta = getTeamInfo(activeTeam);
   const battingInnings = stats?.innings.find((i) => i.battingTeam === activeTeam);
+
+  const roleLabel = (name: string) => {
+    const p = teamPlayers.find((pl) => pl.name === name);
+    if (p) {
+      return p.role === "allrounder"
+        ? "All-rounder"
+        : p.role === "wicketkeeper"
+          ? "Wicketkeeper"
+          : p.role === "bowler"
+            ? "Bowler"
+            : "Batter";
+    }
+    return `${getBatterStyle(name)}${getBowlerStyle(name) !== "BOWL" ? ` · ${getBowlerStyle(name)}` : ""}`;
+  };
 
   return (
     <section className="editorial-card overflow-hidden">
@@ -148,15 +215,28 @@ export function SquadsTab({ stats }: { stats: MatchStatsSnapshot | null }) {
         })}
       </div>
 
-      <div className="flex items-center gap-2 border-b border-[#E2E8F0] px-4 py-2.5 text-xs font-semibold text-[#64748B] dark:border-[#30363D] dark:text-[#94A3B8]">
-        <Users className="h-3.5 w-3.5" aria-hidden="true" />
-        <span>Playing XI — {activeTeam}</span>
+      <div className="flex items-center justify-between gap-2 border-b border-[#E2E8F0] px-4 py-2.5 text-xs font-semibold text-[#64748B] dark:border-[#30363D] dark:text-[#94A3B8]">
+        <div className="flex items-center gap-2">
+          <Users className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Playing XI — {teamMeta?.name ?? activeTeam}</span>
+        </div>
+        <span className="text-[10.5px] uppercase tracking-wide">
+          {teamMeta?.membership === "associate" ? "Associate · Demo" : "Demo Roster"}
+        </span>
       </div>
 
       <ul className="divide-y divide-[#E2E8F0] dark:divide-[#30363D]">
         {lineup.map((name, idx) => {
           const batStat = battingInnings?.batters.find((b) => b.name === name);
-          const role = `${getBatterStyle(name)}${getBowlerStyle(name) !== "BOWL" ? ` · ${getBowlerStyle(name)}` : ""}`;
+          const meta = teamPlayers.find((pl) => pl.name === name);
+          const tag =
+            meta?.isCaptain && meta?.isWicketkeeper
+              ? " (C & WK)"
+              : meta?.isCaptain
+                ? " (C)"
+                : meta?.isWicketkeeper
+                  ? " (WK)"
+                  : "";
           return (
             <li key={name} className="flex items-center justify-between px-4 py-2.5 text-xs">
               <div className="flex items-center gap-2.5">
@@ -166,11 +246,16 @@ export function SquadsTab({ stats }: { stats: MatchStatsSnapshot | null }) {
                 <div>
                   <p className="font-semibold text-[#111827] dark:text-[#F8FAFC]">
                     {name}
+                    {tag && (
+                      <span className="text-[10.5px] font-bold text-[#64748B] dark:text-[#94A3B8]">
+                        {tag}
+                      </span>
+                    )}
                     {batStat && !batStat.out && (
                       <span className="ml-1 text-[#DC2626] dark:text-[#EF4444]">*</span>
                     )}
                   </p>
-                  <p className="text-[10.5px] text-[#64748B] dark:text-[#94A3B8]">{role}</p>
+                  <p className="text-[10.5px] text-[#64748B] dark:text-[#94A3B8]">{roleLabel(name)}</p>
                 </div>
               </div>
               {batStat ? (
