@@ -100,13 +100,164 @@ export interface LeaderboardWsEvent {
   leaderboard: LeaderboardEntry[];
 }
 
+export interface MatchCompletedWsEvent {
+  type: "match_completed";
+  matchId: string;
+  archiveMatchId: string | null;
+  loopCount: number;
+  result: string;
+  playerOfTheMatch: {
+    name: string;
+    team: string;
+    impactScore: number;
+    reason: string;
+  } | null;
+  report: PostMatchReport;
+  timestamp: string;
+}
+
 export type WsBroadcastEvent =
   | BallEvent
   | MatchResetEvent
   | CommentaryEvent
   | ChatWsEvent
   | InningsSummaryEvent
-  | LeaderboardWsEvent;
+  | LeaderboardWsEvent
+  | MatchCompletedWsEvent;
+
+export interface PostMatchTeamScore {
+  team: string;
+  innings: 1 | 2;
+  runs: number;
+  wickets: number;
+  legalBalls: number;
+  overs: string;
+  runRate: number;
+}
+
+export interface PostMatchPlayerBatting {
+  runs: number;
+  ballsFaced: number;
+  fours: number;
+  sixes: number;
+  strikeRate: number;
+  out: boolean;
+  dismissal: string | null;
+}
+
+export interface PostMatchPlayerBowling {
+  legalBalls: number;
+  overs: string;
+  maidens: number;
+  runsConceded: number;
+  wickets: number;
+  economy: number;
+  dots: number;
+  wides: number;
+  noballs: number;
+}
+
+export interface PostMatchPlayerEntry {
+  name: string;
+  team: string;
+  batting: PostMatchPlayerBatting | null;
+  bowling: PostMatchPlayerBowling | null;
+}
+
+export interface PlayerOfTheMatch {
+  name: string;
+  team: string;
+  impactScore: number;
+  breakdown: {
+    battingPoints: number;
+    bowlingPoints: number;
+    bonusPoints: number;
+    winningTeamBonus: number;
+  };
+  batting: PostMatchPlayerBatting | null;
+  bowling: PostMatchPlayerBowling | null;
+  reason: string;
+}
+
+export interface MatchAwardWinner {
+  name: string;
+  team: string;
+  valueLabel: string;
+  detail: string;
+  numericValue: number;
+}
+
+export interface MatchAward {
+  id:
+    | "highest_run_scorer"
+    | "highest_wicket_taker"
+    | "best_strike_rate"
+    | "best_economy"
+    | "most_fours"
+    | "most_sixes"
+    | "best_all_rounder";
+  title: string;
+  subtitle?: string;
+  tied: boolean;
+  winners: MatchAwardWinner[];
+}
+
+export interface MatchRecordItem {
+  id: string;
+  label: string;
+  value: string;
+  detail: string;
+  scope: "match";
+}
+
+export interface HistoricalRecordItem {
+  id: "biggest_run_win" | "biggest_wicket_win" | "biggest_successful_chase";
+  label: string;
+  value: string;
+  detail: string;
+  comparedCount: number;
+  isNewRecord: boolean;
+  scope: "history";
+}
+
+export interface PostMatchReport {
+  matchId: string;
+  archiveMatchId: string | null;
+  loopCount: number;
+  title: string;
+  oversLimit: number;
+  completedAt: string;
+  result: {
+    winner: string | null;
+    isTie: boolean;
+    winType: "runs" | "wickets" | "tie";
+    winMarginValue: number;
+    margin: string;
+    summary: string;
+    teamA: PostMatchTeamScore;
+    teamB: PostMatchTeamScore;
+    totals: {
+      totalRuns: number;
+      legalBalls: number;
+      fours: number;
+      sixes: number;
+      boundaries: number;
+      wickets: number;
+      extras: number;
+      dotBalls: number;
+    };
+  };
+  playerOfTheMatch: PlayerOfTheMatch | null;
+  awards: MatchAward[];
+  records: MatchRecordItem[];
+  historicalRecords: HistoricalRecordItem[];
+  historicalBaselineCount: number;
+  summary: {
+    text: string;
+    highlights: string[];
+    source: "ai" | "deterministic";
+  };
+}
 
 export interface InningsScoreSummary {
   innings: 1 | 2;

@@ -17,8 +17,10 @@ function createPool(): Pool | null {
     ssl: shouldUseSsl(env.databaseUrl) ? { rejectUnauthorized: false } : false,
     max: 10,
     idleTimeoutMillis: 30_000,
-    // Neon free-tier cold wakes can take ~1-2s; give enough headroom.
-    connectionTimeoutMillis: 15_000,
+    // Allow generous headroom for Neon free-tier cold starts after auto-suspend.
+    connectionTimeoutMillis: 30_000,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10_000,
   });
 }
 

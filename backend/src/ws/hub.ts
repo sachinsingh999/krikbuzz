@@ -1,7 +1,10 @@
+import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
+import Redis from "ioredis";
 import { WebSocket, WebSocketServer } from "ws";
+import { env } from "../config/env";
 import { getBallsSince } from "../services/matchEngine";
-import type { WsBroadcastEvent } from "../types";
+import type { BallEvent, WsBroadcastEvent } from "../types";
 
 interface ClientState {
   socket: WebSocket;
@@ -12,9 +15,55 @@ interface ClientState {
   isAlive: boolean;
 }
 
+interface RedisEnvelope {
+  originId: string;
+  matchId: string;
+  event: WsBroadcastEvent;
+}
+
+const INSTANCE_ID = randomUUID();
+const REDIS_CHANNEL_PREFIX = "krikbuzz:match:";
+const REDIS_PATTERN = `${REDIS_CHANNEL_PREFIX}*`;
+const HOT_BUFFER_SIZE = 500;
+
 const rooms = new Map<string, Set<ClientState>>();
+const hotBallBuffers = new Map<string, BallEvent[]>();
+
 let wssInstance: WebSocketServer | null = null;
 let heartbeatInterval: NodeJS.Timeout | null = null;
+let redisPub: Redis | null = null;
+let redisSub: Redis | null = null;
+
+function pushHotBall(matchId: string, ball: BallEvent): void {
+  let buf = hotBallBuffers.get(matchId);
+  if (!buf) {
+    buf = [];
+    hotBallBuffers.set(matchId, buf);
+  }
+  const last = buf[buf.length - 1];
+  if (last && ball.seq <= last.seq) {
+    return;
+  }
+  buf.push(ball);
+  if (buf.length > HOT_BUFFER_SIZE) {
+    buf.splice(0, buf.length - HOT_BUFFER_SIZE);
+  }
+}
+
+/**
+ * Returns missed balls from the in-memory ring buffer if `since` is fully covered,
+ * otherwise `null` so the caller transparently falls back to Postgres.
+ */
+function getHotBallsSince(matchId: string, since: number): BallEvent[] | null {
+  const buf = hotBallBuffers.get(matchId);
+  if (!buf || buf.length === 0) return null;
+  const oldestSeq = buf[0].seq;
+  // Require `since >= oldestSeq - 1` so there is zero gap before the first buffered ball.
+  if (since > 0 && since >= oldestSeq - 1) {
+    return buf.filter((b) => b.seq > since);
+  }
+  return null;
+}
 
 function getOrCreateRoom(matchId: string): Set<ClientState> {
   let room = rooms.get(matchId);
@@ -54,7 +103,11 @@ function sendEventToClient(client: ClientState, event: WsBroadcastEvent, raw?: s
   sendSafe(client.socket, raw ?? JSON.stringify(event));
 }
 
-export function broadcastToMatch(matchId: string, event: WsBroadcastEvent): void {
+function broadcastLocal(matchId: string, event: WsBroadcastEvent): void {
+  if (event.type === "ball") {
+    pushHotBall(matchId, event);
+  }
+
   const room = rooms.get(matchId);
   if (!room || room.size === 0) return;
 
@@ -73,9 +126,77 @@ export function broadcastToMatch(matchId: string, event: WsBroadcastEvent): void
   }
 }
 
+export function broadcastToMatch(matchId: string, event: WsBroadcastEvent): void {
+  broadcastLocal(matchId, event);
+
+  if (redisPub && redisPub.status === "ready") {
+    const envelope: RedisEnvelope = { originId: INSTANCE_ID, matchId, event };
+    redisPub
+      .publish(`${REDIS_CHANNEL_PREFIX}${matchId}`, JSON.stringify(envelope))
+      .catch((err) => {
+        console.error("[ws/redis] publish error:", err instanceof Error ? err.message : err);
+      });
+  }
+}
+
+function initRedisPubSub(): void {
+  if (!env.redisUrl) {
+    return;
+  }
+
+  try {
+    redisPub = new Redis(env.redisUrl, {
+      lazyConnect: false,
+      maxRetriesPerRequest: 2,
+      retryStrategy: (times) => Math.min(times * 500, 5000),
+    });
+    redisSub = new Redis(env.redisUrl, {
+      lazyConnect: false,
+      maxRetriesPerRequest: 2,
+      retryStrategy: (times) => Math.min(times * 500, 5000),
+    });
+
+    redisPub.on("error", (err) => {
+      console.error("[ws/redis] pub error:", err.message);
+    });
+    redisSub.on("error", (err) => {
+      console.error("[ws/redis] sub error:", err.message);
+    });
+
+    redisSub.psubscribe(REDIS_PATTERN).then(() => {
+      console.log(`[ws/redis] pub/sub active (instance ${INSTANCE_ID.slice(0, 8)})`);
+    }).catch((err) => {
+      console.error("[ws/redis] psubscribe failed:", err instanceof Error ? err.message : err);
+    });
+
+    redisSub.on("pmessage", (_pattern, _channel, raw) => {
+      try {
+        const envelope = JSON.parse(raw) as RedisEnvelope;
+        if (envelope.originId === INSTANCE_ID) return; // Already delivered locally
+        broadcastLocal(envelope.matchId, envelope.event);
+      } catch {
+        // Ignore malformed messages
+      }
+    });
+  } catch (err) {
+    console.error("[ws/redis] initialization failed:", err instanceof Error ? err.message : err);
+    redisPub = null;
+    redisSub = null;
+  }
+}
+
+export function isRedisPubSubActive(): boolean {
+  return Boolean(redisPub && redisPub.status === "ready" && redisSub && redisSub.status === "ready");
+}
+
 async function replayAndPromote(client: ClientState, since: number): Promise<void> {
   try {
-    const missedBalls = await getBallsSince(client.matchId, since);
+    const hotBalls = getHotBallsSince(client.matchId, since);
+    const missedBalls = hotBalls ?? (await getBallsSince(client.matchId, since));
+
+    if (!hotBalls) {
+      for (const b of missedBalls) pushHotBall(client.matchId, b);
+    }
 
     if (client.socket.readyState !== WebSocket.OPEN) {
       return;
@@ -85,7 +206,7 @@ async function replayAndPromote(client: ClientState, since: number): Promise<voi
       sendEventToClient(client, ball);
     }
 
-    // Drain any events that arrived during the DB read, keeping balls strictly ordered by seq.
+    // Drain any events that arrived during the replay read, keeping balls strictly ordered by seq.
     while (client.buffer.length > 0 && client.socket.readyState === WebSocket.OPEN) {
       const pending = client.buffer.splice(0, client.buffer.length);
       const ballEvents = pending
@@ -109,6 +230,8 @@ async function replayAndPromote(client: ClientState, since: number): Promise<voi
 }
 
 export function attachWebSocketHub(server: Server): WebSocketServer {
+  initRedisPubSub();
+
   const wss = new WebSocketServer({ server, path: "/ws" });
   wssInstance = wss;
 
@@ -174,12 +297,20 @@ export function getConnectedClientCount(matchId?: string): number {
   return total;
 }
 
-export function closeWebSocketHub(): Promise<void> {
+export async function closeWebSocketHub(): Promise<void> {
   if (heartbeatInterval) {
     clearInterval(heartbeatInterval);
     heartbeatInterval = null;
   }
-  return new Promise((resolve) => {
+  if (redisSub) {
+    await redisSub.quit().catch(() => redisSub?.disconnect());
+    redisSub = null;
+  }
+  if (redisPub) {
+    await redisPub.quit().catch(() => redisPub?.disconnect());
+    redisPub = null;
+  }
+  await new Promise<void>((resolve) => {
     if (!wssInstance) {
       resolve();
       return;

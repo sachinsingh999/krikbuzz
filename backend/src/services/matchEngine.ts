@@ -83,6 +83,13 @@ export interface InningsCompletedPayload {
   innings: number;
 }
 
+export interface MatchCompletedPayload {
+  matchId: string;
+  archiveMatchId: string | null;
+  loopCount: number;
+  result: string;
+}
+
 export interface MatchResetPayload {
   matchId: string;
   loopCount: number;
@@ -95,6 +102,7 @@ export interface MatchEngineHooks {
   onBallRecorded?: (ball: BallEvent) => void;
   onOverCompleted?: (payload: OverCompletedPayload) => Promise<void> | void;
   onInningsCompleted?: (payload: InningsCompletedPayload) => Promise<void> | void;
+  onMatchCompleted?: (payload: MatchCompletedPayload) => Promise<void> | void;
 }
 
 const hooks: MatchEngineHooks = {};
@@ -234,6 +242,27 @@ export async function getBallsSince(matchId: string, since: number): Promise<Bal
   return result.rows.map(mapBallRowToEvent);
 }
 
+/**
+ * Returns all balls for the match's active loop (keeps initial UI loads fast and complete).
+ * Resolves `source_match_id` so archived matches (e.g. `demo-match-013`) return their full ball history.
+ */
+export async function getCurrentLoopBalls(matchId: string): Promise<BallEvent[]> {
+  const result = await query<BallRow>(
+    `SELECT b.match_id, b.seq, b.loop_count, b.innings, b.over_number, b.ball_in_over, b.legal,
+            b.runs_off_bat, b.extras, b.extra_type, b.total_runs, b.is_wicket, b.wicket_type,
+            b.batter, b.bowler, b.score_runs, b.score_wickets, b.score_overs, b.score_run_rate,
+            b.commentary, b.created_at
+     FROM matches m
+     JOIN balls b
+       ON b.match_id = COALESCE(m.source_match_id, m.id)
+      AND b.loop_count = m.loop_count
+     WHERE m.id = $1
+     ORDER BY b.seq ASC`,
+    [matchId],
+  );
+  return result.rows.map(mapBallRowToEvent);
+}
+
 export class MatchNotFoundError extends Error {
   constructor(matchId: string) {
     super(`Match not found: ${matchId}`);
@@ -246,6 +275,7 @@ export interface RecordBallResult {
   reset?: MatchResetPayload;
   overCompleted?: OverCompletedPayload;
   inningsCompleted?: InningsCompletedPayload;
+  matchCompleted?: MatchCompletedPayload;
 }
 
 /**
@@ -504,8 +534,9 @@ export async function recordBall(
     );
 
     // Archive completed demo match as its own permanent row inside `matches`.
+    let archiveMatchId: string | null = null;
     if (nextMatchStatus === "completed" && matchId === "demo") {
-      const archiveId = `${matchId}-match-${String(loopCount).padStart(3, "0")}`;
+      archiveMatchId = `${matchId}-match-${String(loopCount).padStart(3, "0")}`;
       const archiveTitle = `${match.team_a} vs ${match.team_b} — Match #${loopCount}`;
       await client.query(
         `INSERT INTO matches (
@@ -518,7 +549,7 @@ export async function recordBall(
          VALUES ($1,$2,$3,$4,$5,'completed',2,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,NOW(),$18)
          ON CONFLICT (id) DO NOTHING`,
         [
-          archiveId,
+          archiveMatchId,
           archiveTitle,
           match.team_a,
           match.team_b,
@@ -559,6 +590,10 @@ export async function recordBall(
       inningsCompleted: isInningsComplete
         ? { matchId, loopCount, innings }
         : undefined,
+      matchCompleted:
+        nextMatchStatus === "completed" && matchResult
+          ? { matchId, archiveMatchId, loopCount, result: matchResult }
+          : undefined,
     };
   });
 
@@ -580,6 +615,12 @@ export async function recordBall(
   if (result.inningsCompleted && hooks.onInningsCompleted) {
     Promise.resolve(hooks.onInningsCompleted(result.inningsCompleted)).catch((err) => {
       console.error("[engine] onInningsCompleted hook error:", err);
+    });
+  }
+  // Post-match report finalization & `match_completed` broadcast stays strictly non-blocking.
+  if (result.matchCompleted && hooks.onMatchCompleted) {
+    Promise.resolve(hooks.onMatchCompleted(result.matchCompleted)).catch((err) => {
+      console.error("[engine] onMatchCompleted hook error:", err);
     });
   }
 

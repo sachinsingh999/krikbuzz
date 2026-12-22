@@ -81,6 +81,7 @@ CREATE INDEX IF NOT EXISTS idx_balls_match_innings_over
 CREATE TABLE IF NOT EXISTS predictions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   match_id TEXT NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+  loop_count INTEGER NOT NULL DEFAULT 1,
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   innings INTEGER NOT NULL CHECK (innings IN (1, 2)),
   over_number INTEGER NOT NULL CHECK (over_number >= 1),
@@ -88,11 +89,17 @@ CREATE TABLE IF NOT EXISTS predictions (
   points_awarded INTEGER,
   scored_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  UNIQUE (match_id, user_id, innings, over_number)
+  UNIQUE (match_id, loop_count, user_id, innings, over_number)
 );
 
+-- Safe idempotent migration: scope predictions by loop_count so repeat demo loops stay playable
+ALTER TABLE predictions ADD COLUMN IF NOT EXISTS loop_count INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE predictions DROP CONSTRAINT IF EXISTS predictions_match_id_user_id_innings_over_number_key;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_predictions_unique_loop
+  ON predictions (match_id, loop_count, user_id, innings, over_number);
+
 CREATE INDEX IF NOT EXISTS idx_predictions_lookup
-  ON predictions (match_id, innings, over_number);
+  ON predictions (match_id, loop_count, innings, over_number);
 
 CREATE INDEX IF NOT EXISTS idx_predictions_leaderboard
   ON predictions (match_id, user_id)
@@ -120,3 +127,20 @@ CREATE TABLE IF NOT EXISTS innings_summaries (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (match_id, loop_count, innings)
 );
+
+CREATE TABLE IF NOT EXISTS match_reports (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  match_id TEXT NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+  loop_count INTEGER NOT NULL DEFAULT 1,
+  archive_match_id TEXT,
+  report JSONB NOT NULL,
+  ai_summary TEXT,
+  ai_highlights JSONB NOT NULL DEFAULT '[]'::jsonb,
+  ai_source TEXT NOT NULL DEFAULT 'deterministic' CHECK (ai_source IN ('ai', 'deterministic')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (match_id, loop_count)
+);
+
+CREATE INDEX IF NOT EXISTS idx_match_reports_archive
+  ON match_reports (archive_match_id)
+  WHERE archive_match_id IS NOT NULL;

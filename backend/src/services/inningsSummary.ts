@@ -143,10 +143,13 @@ export async function getInningsSummaries(matchId: string): Promise<InningsSumma
     highlights: string[];
     created_at: Date;
   }>(
-    `SELECT match_id, loop_count, innings, summary, highlights, created_at
-     FROM innings_summaries
-     WHERE match_id = $1
-     ORDER BY loop_count DESC, innings DESC
+    `SELECT s.match_id, s.loop_count, s.innings, s.summary, s.highlights, s.created_at
+     FROM matches m
+     JOIN innings_summaries s
+       ON s.match_id = COALESCE(m.source_match_id, m.id)
+      AND (m.source_match_id IS NULL OR s.loop_count = m.loop_count)
+     WHERE m.id = $1
+     ORDER BY s.loop_count DESC, s.innings DESC
      LIMIT 10`,
     [matchId],
   );

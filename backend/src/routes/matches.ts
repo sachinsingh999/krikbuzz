@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireAdmin, requireAuth } from "../middleware/auth";
 import {
   getBallsSince,
+  getCurrentLoopBalls,
   listMatches,
   matchExists,
   MatchNotFoundError,
@@ -55,7 +56,10 @@ matchesRouter.get("/:id/balls", async (req, res, next) => {
       res.status(404).json({ error: "Match not found" });
       return;
     }
-    const balls = await getBallsSince(matchId, since);
+    const balls =
+      req.query.currentLoop === "true"
+        ? await getCurrentLoopBalls(matchId)
+        : await getBallsSince(matchId, since);
     res.json({ balls });
   } catch (err) {
     next(err);

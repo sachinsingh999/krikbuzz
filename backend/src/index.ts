@@ -12,6 +12,7 @@ import { predictionsRouter } from "./routes/predictions";
 import { generateAndBroadcastCommentary } from "./services/commentary";
 import { generateAndStoreInningsSummary } from "./services/inningsSummary";
 import { registerMatchEngineHooks } from "./services/matchEngine";
+import { generateAndStorePostMatchReport } from "./services/postMatchService";
 import { scoreCompletedOver } from "./services/predictions";
 import { startDemoSimulator, stopDemoSimulator } from "./services/simulator";
 import { attachWebSocketHub, broadcastToMatch, closeWebSocketHub } from "./ws/hub";
@@ -85,6 +86,14 @@ registerMatchEngineHooks({
   },
   onInningsCompleted: async (payload) => {
     await generateAndStoreInningsSummary(payload);
+  },
+  onMatchCompleted: async (payload) => {
+    await generateAndStorePostMatchReport({
+      matchId: payload.matchId,
+      loopCount: payload.loopCount,
+      archiveMatchId: payload.archiveMatchId,
+      broadcast: true,
+    });
   },
 });
 

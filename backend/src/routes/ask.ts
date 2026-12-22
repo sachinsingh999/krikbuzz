@@ -5,6 +5,7 @@ import { askTheMatch } from "../services/askMatch";
 import { getInningsSummaries } from "../services/inningsSummary";
 import { matchExists } from "../services/matchEngine";
 import { buildMatchStats } from "../services/matchStats";
+import { getOrBuildPostMatchReport } from "../services/postMatchService";
 
 export const askRouter = Router();
 
@@ -65,6 +66,21 @@ askRouter.get("/:id/summaries", async (req, res, next) => {
     }
     const summaries = await getInningsSummaries(matchId);
     res.json({ summaries });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/matches/:id/report (Post-match summary, awards, records & Player of the Match)
+askRouter.get("/:id/report", async (req, res, next) => {
+  const matchId = String(req.params.id);
+  try {
+    const result = await getOrBuildPostMatchReport(matchId);
+    if (!result.exists) {
+      res.status(404).json({ error: "Match not found" });
+      return;
+    }
+    res.json({ report: result.report, status: result.status });
   } catch (err) {
     next(err);
   }

@@ -32,6 +32,7 @@ export class PredictionError extends Error {
 export interface PredictionRecord {
   id: string;
   matchId: string;
+  loopCount: number;
   innings: number;
   over: number;
   bucket: PredictionBucket;
@@ -43,6 +44,7 @@ export interface PredictionRecord {
 interface PredictionRow {
   id: string;
   match_id: string;
+  loop_count: number;
   user_id: string;
   innings: number;
   over_number: number;
@@ -56,6 +58,7 @@ function mapPredictionRow(row: PredictionRow): PredictionRecord {
   return {
     id: row.id,
     matchId: row.match_id,
+    loopCount: Number(row.loop_count ?? 1),
     innings: Number(row.innings),
     over: Number(row.over_number),
     bucket: row.bucket,
@@ -153,10 +156,10 @@ export async function createPrediction(params: {
       }
 
       const inserted = await client.query<PredictionRow>(
-        `INSERT INTO predictions (match_id, user_id, innings, over_number, bucket)
-         VALUES ($1, $2, $3, $4, $5)
-         RETURNING id, match_id, user_id, innings, over_number, bucket, points_awarded, scored_at, created_at`,
-        [matchId, userId, innings, over, bucket],
+        `INSERT INTO predictions (match_id, loop_count, user_id, innings, over_number, bucket)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING id, match_id, loop_count, user_id, innings, over_number, bucket, points_awarded, scored_at, created_at`,
+        [matchId, Number(match.loop_count), userId, innings, over, bucket],
       );
 
       return mapPredictionRow(inserted.rows[0]);
@@ -177,10 +180,10 @@ export async function getUserPredictions(
   userId: string,
 ): Promise<PredictionRecord[]> {
   const res = await query<PredictionRow>(
-    `SELECT id, match_id, user_id, innings, over_number, bucket, points_awarded, scored_at, created_at
+    `SELECT id, match_id, loop_count, user_id, innings, over_number, bucket, points_awarded, scored_at, created_at
      FROM predictions
      WHERE match_id = $1 AND user_id = $2
-     ORDER BY innings DESC, over_number DESC`,
+     ORDER BY loop_count DESC, innings DESC, over_number DESC`,
     [matchId, userId],
   );
   return res.rows.map(mapPredictionRow);
@@ -252,7 +255,7 @@ export async function scoreCompletedOver(params: {
     const actualBucket = bucketForRuns(actualRuns);
     const actualIndex = BUCKET_ORDER.indexOf(actualBucket);
 
-    // Single set-based atomic update: idempotent (points_awarded IS NULL) and fast at scale.
+    // Single set-based atomic update: idempotent (points_awarded IS NULL) and scoped by loop_count.
     const updated = await client.query(
       `UPDATE predictions
        SET points_awarded = CASE ABS(
@@ -260,7 +263,7 @@ export async function scoreCompletedOver(params: {
                WHEN '0-5' THEN 0
                WHEN '6-10' THEN 1
                ELSE 2
-             END - $4::int
+             END - $5::int
            )
              WHEN 0 THEN 10
              WHEN 1 THEN 3
@@ -268,10 +271,11 @@ export async function scoreCompletedOver(params: {
            END,
            scored_at = NOW()
        WHERE match_id = $1
-         AND innings = $2
-         AND over_number = $3
+         AND loop_count = $2
+         AND innings = $3
+         AND over_number = $4
          AND points_awarded IS NULL`,
-      [matchId, innings, over, actualIndex],
+      [matchId, loopCount, innings, over, actualIndex],
     );
 
     return {
