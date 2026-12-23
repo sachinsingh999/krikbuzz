@@ -7,6 +7,7 @@ interface PostMatchSummaryProps {
   loading: boolean;
   error?: string | null;
   isLiveMatch?: boolean;
+  hideMatchResult?: boolean;
 }
 
 export function PostMatchSummary({
@@ -14,13 +15,17 @@ export function PostMatchSummary({
   loading,
   error,
   isLiveMatch = false,
+  hideMatchResult = false,
 }: PostMatchSummaryProps) {
   if (loading && !report) {
+    if (hideMatchResult) {
+      return <div className="editorial-card h-24 animate-pulse" aria-busy="true" />;
+    }
     return (
-      <div className="space-y-2.5" aria-busy="true">
-        <div className="editorial-card h-36 animate-pulse" />
+      <div className="space-y-0 divide-y divide-[#D5DAE0] dark:divide-[#30363D] sm:space-y-1.5 sm:divide-y-0" aria-busy="true">
         <div className="editorial-card h-32 animate-pulse" />
-        <div className="editorial-card h-56 animate-pulse" />
+        <div className="editorial-card h-24 animate-pulse" />
+        <div className="editorial-card h-44 animate-pulse" />
       </div>
     );
   }
@@ -54,50 +59,179 @@ export function PostMatchSummary({
 
   const { result, playerOfTheMatch: potm, awards, records, historicalRecords, summary } = report;
 
-  return (
-    <div className="space-y-2.5">
-      {/* 1. MATCH RESULT (Highest visual priority) */}
+  // Avoid repeating the Player of the Match line inside the Match Summary bullets
+  const compactHighlights = summary.highlights.filter(
+    (item) => !potm || !item.toLowerCase().startsWith("player of the match"),
+  );
+
+  // Minimal inline strip shown directly above Ball-by-Ball Commentary on completed matches
+  if (hideMatchResult) {
+    const potmBat =
+      potm?.batting && (potm.batting.runs > 0 || potm.batting.ballsFaced > 0)
+        ? `${potm.batting.runs}${potm.batting.out ? "" : "*"} (${potm.batting.ballsFaced})`
+        : null;
+    const potmBowl =
+      potm?.bowling && potm.bowling.legalBalls > 0
+        ? `${potm.bowling.wickets}/${potm.bowling.runsConceded} (${potm.bowling.overs})`
+        : null;
+
+    const topStand = records.find((r) => /partnership/i.test(r.label));
+    const bestOver = records.find((r) => /highest-scoring over/i.test(r.label));
+    const bestPowerplay = records.find((r) => /powerplay/i.test(r.label));
+    const topBatter = awards.find((a) => a.id === "highest_run_scorer")?.winners[0];
+    const topBowlerAward = awards.find((a) => a.id === "highest_wicket_taker");
+
+    // Compose a clean, factual journalist-style wrap-up paragraph (strictly from verified data)
+    const sentences: string[] = [];
+    if (result.winner) {
+      sentences.push(
+        `${result.summary} after ${result.teamA.team} posted ${result.teamA.runs}/${result.teamA.wickets} (${result.teamA.overs} ov) and ${result.teamB.team} replied with ${result.teamB.runs}/${result.teamB.wickets} (${result.teamB.overs} ov).`,
+      );
+    } else {
+      sentences.push(
+        `${result.summary} — ${result.teamA.team} scored ${result.teamA.runs}/${result.teamA.wickets} (${result.teamA.overs} ov) and ${result.teamB.team} finished on ${result.teamB.runs}/${result.teamB.wickets} (${result.teamB.overs} ov).`,
+      );
+    }
+    if (bestOver) {
+      sentences.push(
+        `Momentum swung sharply during the biggest over of the contest (${bestOver.value}${bestOver.detail ? ` — ${bestOver.detail}` : ""}).`,
+      );
+    }
+    if (bestPowerplay) {
+      sentences.push(
+        `The standout powerplay phase produced ${bestPowerplay.value}${bestPowerplay.detail ? ` (${bestPowerplay.detail})` : ""}.`,
+      );
+    }
+    if (topStand) {
+      sentences.push(
+        `The decisive stand was a ${topStand.value} partnership${topStand.detail ? ` (${topStand.detail})` : ""}.`,
+      );
+    }
+    if (topBatter) {
+      sentences.push(
+        `With the bat, ${topBatter.name} (${topBatter.team}) led the scoring with ${topBatter.valueLabel}.`,
+      );
+    }
+    if (topBowlerAward && topBowlerAward.winners.length > 0) {
+      const names =
+        topBowlerAward.winners.length === 1
+          ? `${topBowlerAward.winners[0].name} (${topBowlerAward.winners[0].valueLabel})`
+          : topBowlerAward.winners.map((w) => `${w.name} (${w.valueLabel})`).join(", ");
+      sentences.push(`With the ball, top wicket-taking honors went to ${names}.`);
+    }
+    sentences.push(
+      `In total, the match produced ${result.totals.fours} fours, ${result.totals.sixes} sixes, ${result.totals.wickets} wickets and ${result.totals.extras} extras.`,
+    );
+    if (potm) {
+      const potmLine = [potmBat, potmBowl].filter(Boolean).join(" and ");
+      sentences.push(
+        `${potm.name} (${potm.team}) claimed Player of the Match${potmLine ? ` for ${potmLine}` : ""}.`,
+      );
+    }
+
+    const wrapLabel = (() => {
+      const ts = report.completedAt ? new Date(report.completedAt) : null;
+      if (ts && !Number.isNaN(ts.getTime())) {
+        const lh = String(ts.getHours()).padStart(2, "0");
+        const lm = String(ts.getMinutes()).padStart(2, "0");
+        const gh = String(ts.getUTCHours()).padStart(2, "0");
+        const gm = String(ts.getUTCMinutes()).padStart(2, "0");
+        return `${lh}:${lm} Local Time, ${gh}:${gm} GMT:`;
+      }
+      return "Match Wrap:";
+    })();
+
+    return (
       <section className="editorial-card overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] px-4 py-2.5 dark:border-[#30363D]">
+        {potm && (
+          <div className="flex items-center gap-3 border-b border-[#E2E8F0] px-3.5 py-2.5 dark:border-[#30363D] sm:px-5">
+            <PlayerAvatar
+              team={potm.team}
+              name={potm.name}
+              shape="circle"
+              className="h-10 w-10 sm:h-11 sm:w-11"
+            />
+            <div className="min-w-0 flex-1">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+                Player of the Match
+              </p>
+              <div className="mt-0.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                <p className="truncate text-[14px] font-extrabold leading-tight text-[#111827] dark:text-[#F8FAFC]">
+                  {potm.name}
+                  <span className="ml-1.5 text-[11px] font-semibold text-[#64748B] dark:text-[#94A3B8]">
+                    {potm.team}
+                  </span>
+                </p>
+                {(potmBat || potmBowl) && (
+                  <p className="shrink-0 text-[12px] font-bold tabular-nums text-[#111827] dark:text-[#E2E8F0]">
+                    {potmBat}
+                    {potmBat && potmBowl && (
+                      <span className="mx-1.5 font-normal text-[#94A3B8] dark:text-[#475569]">·</span>
+                    )}
+                    {potmBowl}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div className="px-3.5 py-3.5 sm:px-5 sm:py-4">
+          <p className="text-[13px] leading-[1.6] text-[#1E293B] dark:text-[#E2E8F0] sm:text-[13.5px]">
+            <strong className="mr-1.5 font-extrabold text-[#111827] dark:text-white">
+              {wrapLabel}
+            </strong>
+            {sentences.join(" ")}
+          </p>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <div className="space-y-2 sm:space-y-3">
+      {/* 1. MATCH RESULT (hidden on mobile where hero scoreboard already displays it) */}
+      <section className="editorial-card hidden overflow-hidden sm:block">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] px-4 py-3 dark:border-[#30363D] sm:px-5">
           <div className="flex items-center gap-2">
-            <Trophy className="h-4 w-4 text-[#DC2626] dark:text-[#EF4444]" aria-hidden="true" />
-            <h2 className="text-[12px] font-extrabold uppercase tracking-wider text-[#111827] dark:text-[#F8FAFC]">
+            <Trophy className="h-4 w-4 text-[#475569] dark:text-[#94A3B8]" aria-hidden="true" />
+            <h2 className="text-[11.5px] font-extrabold uppercase tracking-wider text-[#111827] dark:text-[#F8FAFC]">
               Match Result
             </h2>
           </div>
-          <span className="text-[11px] font-medium tabular-nums text-[#64748B] dark:text-[#94A3B8]">
-            {report.oversLimit}-over T20 · Loop #{report.loopCount}
+          <span className="text-[11.5px] font-medium tabular-nums text-[#64748B] dark:text-[#94A3B8]">
+            {report.oversLimit}-over T20 · Match #{report.loopCount}
           </span>
         </div>
 
-        <div className="px-4 py-4">
+        <div className="px-4 py-4 sm:px-5 sm:py-5">
           <p className="text-xl font-black leading-tight tracking-tight text-[#111827] dark:text-[#F8FAFC] sm:text-2xl">
             {result.summary}
           </p>
 
-          <div className="mt-3.5 grid grid-cols-1 gap-3 border-t border-[#E2E8F0] pt-3.5 dark:border-[#30363D] sm:grid-cols-2 sm:gap-0 sm:divide-x sm:divide-[#E2E8F0] dark:sm:divide-[#30363D]">
+          <div className="mt-4 grid grid-cols-1 gap-3.5 border-t border-[#E2E8F0] pt-4 dark:border-[#30363D] sm:grid-cols-2 sm:gap-0 sm:divide-x sm:divide-[#E2E8F0] dark:sm:divide-[#30363D]">
             {[result.teamA, result.teamB].map((side, idx) => {
               const isWinner = result.winner === side.team;
               return (
                 <div
                   key={side.team}
                   className={`flex items-center justify-between gap-3 ${
-                    idx === 0 ? "sm:pr-4" : "sm:pl-4"
+                    idx === 0 ? "sm:pr-5" : "sm:pl-5"
                   }`}
                 >
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-3">
                     <TeamFlag team={side.team} size={30} />
                     <div>
-                      <p className="flex items-center gap-1.5 text-sm font-bold text-[#111827] dark:text-[#F8FAFC]">
+                      <p className="flex items-center gap-2 text-sm font-bold text-[#111827] dark:text-[#F8FAFC]">
                         <span>{side.team}</span>
                         {isWinner && (
-                          <span className="text-[10px] font-bold uppercase tracking-wide text-[#15803D] dark:text-[#10B981]">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-[#15803D] dark:text-[#10B981]">
                             Winner
                           </span>
                         )}
                       </p>
-                      <p className="text-[11px] tabular-nums text-[#64748B] dark:text-[#94A3B8]">
-                        Inn {side.innings} · RR {side.runRate.toFixed(2)}
+                      <p className="mt-0.5 text-[11.5px] tabular-nums text-[#64748B] dark:text-[#94A3B8]">
+                        RR {side.runRate.toFixed(2)}
                       </p>
                     </div>
                   </div>
@@ -105,7 +239,7 @@ export function PostMatchSummary({
                     <p className="text-xl font-black leading-none text-[#111827] dark:text-[#F8FAFC]">
                       {side.runs}/{side.wickets}
                     </p>
-                    <p className="mt-1 text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                    <p className="mt-1 text-[11.5px] text-[#64748B] dark:text-[#94A3B8]">
                       ({side.overs} ov)
                     </p>
                   </div>
@@ -114,10 +248,10 @@ export function PostMatchSummary({
             })}
           </div>
 
-          <dl className="mt-3.5 grid grid-cols-2 gap-y-2 border-t border-[#E2E8F0] pt-3 text-xs dark:border-[#30363D] sm:grid-cols-4">
+          <dl className="mt-4 grid grid-cols-4 gap-3 border-t border-[#E2E8F0] pt-3.5 text-center dark:border-[#30363D]">
             {[
-              { label: "Boundaries", value: `${result.totals.fours} × 4s` },
-              { label: "Sixes", value: `${result.totals.sixes} × 6s` },
+              { label: "Fours", value: String(result.totals.fours) },
+              { label: "Sixes", value: String(result.totals.sixes) },
               { label: "Wickets", value: String(result.totals.wickets) },
               { label: "Extras", value: String(result.totals.extras) },
             ].map((item) => (
@@ -125,7 +259,7 @@ export function PostMatchSummary({
                 <dt className="text-[10.5px] font-semibold uppercase tracking-wide text-[#64748B] dark:text-[#94A3B8]">
                   {item.label}
                 </dt>
-                <dd className="mt-0.5 font-bold tabular-nums text-[#111827] dark:text-[#F8FAFC]">
+                <dd className="mt-1 text-[15px] font-black tabular-nums text-[#111827] dark:text-[#F8FAFC]">
                   {item.value}
                 </dd>
               </div>
@@ -137,93 +271,100 @@ export function PostMatchSummary({
       {/* 2. PLAYER OF THE MATCH */}
       {potm && (
         <section className="editorial-card overflow-hidden">
-          <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-2.5 dark:border-[#30363D]">
+          <div className="flex items-center justify-between border-b border-[#E2E8F0] px-3.5 py-2.5 dark:border-[#30363D] sm:px-5 sm:py-3">
             <div className="flex items-center gap-2">
-              <Award className="h-4 w-4 text-[#DC2626] dark:text-[#EF4444]" aria-hidden="true" />
-              <h3 className="text-[12px] font-extrabold uppercase tracking-wider text-[#111827] dark:text-[#F8FAFC]">
+              <Award className="h-4 w-4 text-[#475569] dark:text-[#94A3B8]" aria-hidden="true" />
+              <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-[#111827] dark:text-[#F8FAFC] sm:text-[11.5px]">
                 Player of the Match
               </h3>
             </div>
-            <span className="text-[11px] font-bold tabular-nums text-[#475569] dark:text-[#94A3B8]">
+            <span className="text-[11px] font-semibold tabular-nums text-[#64748B] dark:text-[#94A3B8]">
               Impact {potm.impactScore.toFixed(1)}
             </span>
           </div>
 
-          <div className="flex flex-col gap-3.5 px-4 py-4 sm:flex-row sm:items-start">
-            <PlayerAvatar team={potm.team} name={potm.name} size={68} shape="square" />
-
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h4 className="text-lg font-black leading-tight text-[#111827] dark:text-[#F8FAFC]">
+          <div className="px-3.5 py-3.5 sm:px-5 sm:py-4">
+            <div className="flex items-center gap-3 sm:gap-4">
+              <PlayerAvatar
+                team={potm.team}
+                name={potm.name}
+                shape="circle"
+                className="h-12 w-12 sm:h-[58px] sm:w-[58px]"
+              />
+              <div className="min-w-0 flex-1">
+                <h4 className="truncate text-[16px] font-black leading-tight text-[#111827] dark:text-[#F8FAFC] sm:text-lg">
                   {potm.name}
                 </h4>
-                <span className="inline-flex items-center gap-1 text-xs font-bold text-[#475569] dark:text-[#94A3B8]">
-                  <TeamFlag team={potm.team} size={14} />
+                <p className="mt-0.5 text-[11.5px] font-semibold text-[#64748B] dark:text-[#94A3B8]">
                   {potm.team}
-                </span>
+                </p>
               </div>
+            </div>
 
-              <p className="mt-1 text-xs leading-relaxed text-[#475569] dark:text-[#CBD5E1]">
-                {potm.reason}
-              </p>
-
-              <div className="mt-3 grid gap-2 border-t border-[#E2E8F0] pt-2.5 text-xs dark:border-[#30363D] sm:grid-cols-2">
+            {((potm.batting && (potm.batting.runs > 0 || potm.batting.ballsFaced > 0)) ||
+              (potm.bowling && potm.bowling.legalBalls > 0)) && (
+              <div className="mt-3 grid grid-cols-2 gap-3 border-t border-[#E2E8F0] pt-3 text-xs tabular-nums dark:border-[#30363D]">
                 {potm.batting && (potm.batting.runs > 0 || potm.batting.ballsFaced > 0) && (
-                  <div className="tabular-nums">
-                    <span className="text-[10.5px] font-bold uppercase tracking-wide text-[#64748B] dark:text-[#94A3B8]">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
                       Batting
-                    </span>
-                    <p className="mt-0.5 font-bold text-[#111827] dark:text-[#F8FAFC]">
+                    </p>
+                    <p className="mt-0.5 text-[14px] font-black leading-tight text-[#111827] dark:text-[#F8FAFC]">
                       {potm.batting.runs}
-                      {potm.batting.out ? "" : "*"} ({potm.batting.ballsFaced}){" "}
-                      <span className="font-normal text-[#475569] dark:text-[#94A3B8]">
-                        · SR {potm.batting.strikeRate.toFixed(1)} · {potm.batting.fours}×4,{" "}
-                        {potm.batting.sixes}×6
+                      {potm.batting.out ? "" : "*"}
+                      <span className="ml-1 text-[11.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+                        ({potm.batting.ballsFaced})
                       </span>
+                    </p>
+                    <p className="mt-0.5 truncate text-[10.5px] text-[#64748B] dark:text-[#94A3B8]">
+                      SR {potm.batting.strikeRate.toFixed(1)} · {potm.batting.fours}×4 {potm.batting.sixes}×6
                     </p>
                   </div>
                 )}
 
                 {potm.bowling && potm.bowling.legalBalls > 0 && (
-                  <div className="tabular-nums">
-                    <span className="text-[10.5px] font-bold uppercase tracking-wide text-[#64748B] dark:text-[#94A3B8]">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
                       Bowling
-                    </span>
-                    <p className="mt-0.5 font-bold text-[#111827] dark:text-[#F8FAFC]">
-                      {potm.bowling.wickets}/{potm.bowling.runsConceded}{" "}
-                      <span className="font-normal text-[#475569] dark:text-[#94A3B8]">
-                        ({potm.bowling.overs} ov · Econ {potm.bowling.economy.toFixed(2)}
-                        {potm.bowling.maidens > 0 ? ` · ${potm.bowling.maidens}M` : ""})
+                    </p>
+                    <p className="mt-0.5 text-[14px] font-black leading-tight text-[#111827] dark:text-[#F8FAFC]">
+                      {potm.bowling.wickets}/{potm.bowling.runsConceded}
+                      <span className="ml-1 text-[11.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+                        ({potm.bowling.overs})
                       </span>
+                    </p>
+                    <p className="mt-0.5 truncate text-[10.5px] text-[#64748B] dark:text-[#94A3B8]">
+                      Econ {potm.bowling.economy.toFixed(2)}
+                      {potm.bowling.maidens > 0 ? ` · ${potm.bowling.maidens}M` : ""}
                     </p>
                   </div>
                 )}
               </div>
-            </div>
+            )}
           </div>
         </section>
       )}
 
-      {/* 3. POST-MATCH SUMMARY (AI or Deterministic Factual) */}
+      {/* 3. POST-MATCH SUMMARY */}
       <section className="editorial-card overflow-hidden">
-        <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-2.5 dark:border-[#30363D]">
-          <h3 className="text-[12px] font-extrabold uppercase tracking-wider text-[#111827] dark:text-[#F8FAFC]">
+        <div className="flex items-center justify-between border-b border-[#E2E8F0] px-3.5 py-2.5 dark:border-[#30363D] sm:px-5 sm:py-3">
+          <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-[#111827] dark:text-[#F8FAFC] sm:text-[11.5px]">
             Match Summary
           </h3>
           <span className="text-[10.5px] font-semibold uppercase tracking-wide text-[#64748B] dark:text-[#94A3B8]">
-            {summary.source === "ai" ? "AI-generated" : "Factual recap"}
+            {summary.source === "ai" ? "AI" : "Recap"}
           </span>
         </div>
-        <div className="px-4 py-3.5">
-          <p className="text-[13px] leading-relaxed text-[#111827] dark:text-[#E2E8F0]">
+        <div className="px-3.5 py-3 sm:px-5 sm:py-4">
+          <p className="text-[12.5px] leading-relaxed text-[#334155] dark:text-[#E2E8F0] sm:text-[13px]">
             {summary.text}
           </p>
-          {summary.highlights.length > 0 && (
-            <ul className="mt-3 space-y-1.5 border-t border-[#E2E8F0] pt-3 text-xs leading-snug text-[#475569] dark:border-[#30363D] dark:text-[#CBD5E1]">
-              {summary.highlights.map((item, idx) => (
+          {compactHighlights.length > 0 && (
+            <ul className="mt-3 space-y-1.5 border-t border-[#E2E8F0] pt-3 text-[11.5px] leading-snug text-[#475569] dark:border-[#30363D] dark:text-[#CBD5E1] sm:text-[12px]">
+              {compactHighlights.map((item, idx) => (
                 <li key={idx} className="flex gap-2">
                   <span
-                    className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-[#DC2626] dark:bg-[#EF4444]"
+                    className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#64748B] dark:bg-[#94A3B8]"
                     aria-hidden="true"
                   />
                   <span>{item}</span>
@@ -234,83 +375,110 @@ export function PostMatchSummary({
         </div>
       </section>
 
-      {/* 4. MATCH AWARDS */}
+      {/* 4. MATCH AWARDS (aligned left-avatar cards, razor-sharp hairlines) */}
       {awards.length > 0 && (
         <section className="editorial-card overflow-hidden">
-          <div className="border-b border-[#E2E8F0] px-4 py-2.5 dark:border-[#30363D]">
-            <h3 className="text-[12px] font-extrabold uppercase tracking-wider text-[#111827] dark:text-[#F8FAFC]">
+          <div className="border-b border-[#E2E8F0] px-3.5 py-2.5 dark:border-[#30363D] sm:px-5 sm:py-3">
+            <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-[#111827] dark:text-[#F8FAFC] sm:text-[11.5px]">
               Match Awards
             </h3>
           </div>
-          <ul className="divide-y divide-[#E2E8F0] dark:divide-[#30363D]">
-            {awards.map((award) => (
-              <li
-                key={award.id}
-                className="flex flex-col gap-1 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
-              >
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-[#111827] dark:text-[#F8FAFC]">
-                    {award.title}
-                    {award.tied && (
-                      <span className="ml-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#64748B] dark:text-[#94A3B8]">
-                        Tied
+          <div className="grid grid-cols-1 gap-px bg-[#E2E8F0] dark:bg-[#30363D] sm:grid-cols-2">
+            {awards.map((award) => {
+              const isMulti = award.winners.length > 1;
+              return (
+                <div
+                  key={award.id}
+                  className={`bg-[#F4F5F7] px-3.5 py-3 dark:bg-[#161B22] sm:px-4 sm:py-3.5 ${
+                    isMulti ? "sm:col-span-2" : ""
+                  }`}
+                >
+                  <div className="flex items-baseline justify-between gap-2">
+                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8] sm:text-[10.5px]">
+                      {award.title}
+                      {award.tied && (
+                        <span className="ml-1.5 font-semibold text-[#94A3B8] dark:text-[#64748B]">
+                          · Tied
+                        </span>
+                      )}
+                    </p>
+                    {award.subtitle && (
+                      <span className="shrink-0 text-[10px] text-[#94A3B8] dark:text-[#64748B]">
+                        {award.subtitle}
                       </span>
                     )}
-                  </p>
-                  {award.subtitle && (
-                    <p className="text-[10.5px] text-[#64748B] dark:text-[#94A3B8]">
-                      {award.subtitle}
-                    </p>
-                  )}
-                </div>
+                  </div>
 
-                <div className="text-left sm:text-right">
-                  {award.winners.map((w) => (
-                    <div key={`${w.team}-${w.name}`} className="text-xs">
-                      <span className="font-bold text-[#111827] dark:text-[#F8FAFC]">{w.name}</span>{" "}
-                      <span className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
-                        ({w.team})
-                      </span>{" "}
-                      <span className="font-extrabold tabular-nums text-[#DC2626] dark:text-[#EF4444]">
-                        {w.valueLabel}
-                      </span>
-                      <p className="text-[10.5px] tabular-nums text-[#64748B] dark:text-[#94A3B8]">
-                        {w.detail}
-                      </p>
-                    </div>
-                  ))}
+                  <div
+                    className={`mt-2 grid gap-2 ${
+                      isMulti ? "grid-cols-1 sm:grid-cols-2 sm:gap-x-6" : "grid-cols-1"
+                    }`}
+                  >
+                    {award.winners.map((w) => (
+                      <div
+                        key={`${w.team}-${w.name}`}
+                        className="flex items-center justify-between gap-2.5"
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <PlayerAvatar
+                            team={w.team}
+                            name={w.name}
+                            shape="circle"
+                            className="h-7 w-7 sm:h-8 sm:w-8"
+                          />
+                          <div className="min-w-0">
+                            <p className="truncate text-[12.5px] font-bold leading-tight text-[#111827] dark:text-[#F8FAFC] sm:text-[13px]">
+                              {w.name}
+                              <span className="ml-1 text-[10.5px] font-semibold text-[#64748B] dark:text-[#94A3B8]">
+                                {w.team}
+                              </span>
+                            </p>
+                            <p className="mt-0.5 truncate text-[10.5px] tabular-nums text-[#64748B] dark:text-[#94A3B8]">
+                              {w.detail}
+                            </p>
+                          </div>
+                        </div>
+
+                        <span className="shrink-0 text-[13px] font-black tabular-nums text-[#111827] dark:text-[#F8FAFC] sm:text-[13.5px]">
+                          {w.valueLabel}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-              </li>
-            ))}
-          </ul>
+              );
+            })}
+          </div>
         </section>
       )}
 
-      {/* 5. MATCH RECORDS & HIGHLIGHTS (Single-match scope) */}
+      {/* 5. MATCH HIGHLIGHTS (2-column compact grid on mobile & desktop) */}
       {records.length > 0 && (
         <section className="editorial-card overflow-hidden">
-          <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-2.5 dark:border-[#30363D]">
-            <h3 className="text-[12px] font-extrabold uppercase tracking-wider text-[#111827] dark:text-[#F8FAFC]">
-              Match Highlights & Key Figures
+          <div className="flex items-center justify-between border-b border-[#E2E8F0] px-3.5 py-2.5 dark:border-[#30363D] sm:px-5 sm:py-3">
+            <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-[#111827] dark:text-[#F8FAFC] sm:text-[11.5px]">
+              Key Figures
             </h3>
             <span className="text-[10.5px] font-semibold uppercase tracking-wide text-[#64748B] dark:text-[#94A3B8]">
               This Match
             </span>
           </div>
-          <dl className="divide-y divide-[#E2E8F0] dark:divide-[#30363D]">
+          <dl className="grid grid-cols-2 gap-px bg-[#E2E8F0] dark:bg-[#30363D]">
             {records.map((rec) => (
               <div
                 key={rec.id}
-                className="flex flex-col gap-0.5 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+                className="min-w-0 bg-[#F4F5F7] px-3 py-2.5 dark:bg-[#161B22] sm:px-4 sm:py-3"
               >
-                <dt className="text-xs font-medium text-[#475569] dark:text-[#94A3B8]">
+                <dt className="truncate text-[10px] font-semibold uppercase tracking-wide text-[#64748B] dark:text-[#94A3B8]">
                   {rec.label}
                 </dt>
-                <dd className="text-left sm:text-right">
-                  <span className="text-xs font-bold tabular-nums text-[#111827] dark:text-[#F8FAFC]">
+                <dd className="mt-0.5">
+                  <p className="truncate text-[13.5px] font-extrabold tabular-nums text-[#111827] dark:text-[#F8FAFC] sm:text-[14px]">
                     {rec.value}
-                  </span>
-                  <p className="text-[10.5px] text-[#64748B] dark:text-[#94A3B8]">{rec.detail}</p>
+                  </p>
+                  <p className="mt-0.5 truncate text-[10.5px] text-[#64748B] dark:text-[#94A3B8]">
+                    {rec.detail}
+                  </p>
                 </dd>
               </div>
             ))}
@@ -318,39 +486,41 @@ export function PostMatchSummary({
         </section>
       )}
 
-      {/* 6. HISTORICAL COMPARISON (Strictly verified against stored matches) */}
+      {/* 6. HISTORICAL COMPARISON (2-column compact grid on mobile & desktop) */}
       {historicalRecords.length > 0 && (
         <section className="editorial-card overflow-hidden">
-          <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-2.5 dark:border-[#30363D]">
+          <div className="flex items-center justify-between border-b border-[#E2E8F0] px-3.5 py-2.5 dark:border-[#30363D] sm:px-5 sm:py-3">
             <div className="flex items-center gap-1.5">
               <History className="h-3.5 w-3.5 text-[#475569] dark:text-[#94A3B8]" aria-hidden="true" />
-              <h3 className="text-[12px] font-extrabold uppercase tracking-wider text-[#111827] dark:text-[#F8FAFC]">
-                Historical Comparison
+              <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-[#111827] dark:text-[#F8FAFC] sm:text-[11.5px]">
+                History
               </h3>
             </div>
             <span className="text-[10.5px] font-semibold tabular-nums text-[#64748B] dark:text-[#94A3B8]">
-              {report.historicalBaselineCount} prior completed
+              {report.historicalBaselineCount} prior
             </span>
           </div>
-          <dl className="divide-y divide-[#E2E8F0] dark:divide-[#30363D]">
+          <dl className="grid grid-cols-2 gap-px bg-[#E2E8F0] dark:bg-[#30363D]">
             {historicalRecords.map((rec) => (
               <div
                 key={rec.id}
-                className="flex flex-col gap-0.5 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+                className="min-w-0 bg-[#F4F5F7] px-3 py-2.5 dark:bg-[#161B22] sm:px-4 sm:py-3"
               >
-                <dt className="text-xs font-medium text-[#475569] dark:text-[#94A3B8]">
-                  {rec.label}
+                <dt className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#64748B] dark:text-[#94A3B8]">
+                  <span className="truncate">{rec.label}</span>
                   {rec.isNewRecord && (
-                    <span className="ml-1.5 text-[10px] font-bold uppercase tracking-wide text-[#15803D] dark:text-[#10B981]">
-                      New High
+                    <span className="shrink-0 text-[9px] font-extrabold text-[#15803D] dark:text-[#10B981]">
+                      New
                     </span>
                   )}
                 </dt>
-                <dd className="text-left sm:text-right">
-                  <span className="text-xs font-bold tabular-nums text-[#111827] dark:text-[#F8FAFC]">
+                <dd className="mt-0.5">
+                  <p className="truncate text-[13.5px] font-extrabold tabular-nums text-[#111827] dark:text-[#F8FAFC] sm:text-[14px]">
                     {rec.value}
-                  </span>
-                  <p className="text-[10.5px] text-[#64748B] dark:text-[#94A3B8]">{rec.detail}</p>
+                  </p>
+                  <p className="mt-0.5 truncate text-[10.5px] text-[#64748B] dark:text-[#94A3B8]">
+                    {rec.detail}
+                  </p>
                 </dd>
               </div>
             ))}

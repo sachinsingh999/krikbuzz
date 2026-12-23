@@ -6,6 +6,25 @@ export interface AuthenticatedRequest extends Request {
   user?: AuthUser;
 }
 
+export function optionalAuth(
+  req: AuthenticatedRequest,
+  _res: Response,
+  next: NextFunction,
+): void {
+  const header = req.headers.authorization;
+  if (header?.startsWith("Bearer ")) {
+    const token = header.slice("Bearer ".length).trim();
+    if (token) {
+      try {
+        req.user = verifyAccessToken(token);
+      } catch {
+        // Ignore invalid/expired token for optional guest preview routes
+      }
+    }
+  }
+  next();
+}
+
 export function requireAuth(
   req: AuthenticatedRequest,
   res: Response,

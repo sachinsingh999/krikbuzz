@@ -34,6 +34,7 @@ interface UseMatchSocketOptions {
     standings: import("../types").TeamStandingRow[];
   }) => void;
   onNewsCreated?: (article: NewsArticle) => void;
+  onDynamicPredictionsUpdated?: () => void;
   onMatchReset: (loopCount: number) => void;
 }
 
@@ -147,6 +148,8 @@ export function useMatchSocket(options: UseMatchSocketOptions) {
             seq: Number(msg.seq),
             timestamp: String(msg.timestamp ?? new Date().toISOString()),
           });
+        } else if (type === "dynamic_predictions_updated") {
+          callbacksRef.current.onDynamicPredictionsUpdated?.();
         } else if (type === "match_status") {
           callbacksRef.current.onMatchStatus?.({
             matchId: String(msg.matchId),

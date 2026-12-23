@@ -1,25 +1,9 @@
-const TEAM_JERSEYS: Record<string, { jersey: string; collar: string; bg: string }> = {
-  IND: { jersey: "#2563EB", collar: "#1E3A8A", bg: "#EFF6FF" },
-  AUS: { jersey: "#FACC15", collar: "#166534", bg: "#FEFCE8" },
-  ENG: { jersey: "#DC2626", collar: "#1E3A8A", bg: "#FEF2F2" },
-  PAK: { jersey: "#15803D", collar: "#86EFAC", bg: "#F0FDF4" },
-  NZ: { jersey: "#111827", collar: "#94A3B8", bg: "#F1F5F9" },
-  SA: { jersey: "#15803D", collar: "#FACC15", bg: "#F0FDF4" },
-  SL: { jersey: "#1D4ED8", collar: "#FACC15", bg: "#EFF6FF" },
-  BAN: { jersey: "#047857", collar: "#DC2626", bg: "#ECFDF5" },
-  AFG: { jersey: "#2563EB", collar: "#DC2626", bg: "#EFF6FF" },
-  WI: { jersey: "#7F1D1D", collar: "#FACC15", bg: "#FEF2F2" },
-  ZIM: { jersey: "#DC2626", collar: "#FACC15", bg: "#FEF2F2" },
-  IRE: { jersey: "#16A34A", collar: "#0F172A", bg: "#F0FDF4" },
-  NEP: { jersey: "#1D4ED8", collar: "#DC2626", bg: "#EFF6FF" },
-  NED: { jersey: "#F97316", collar: "#1E3A8A", bg: "#FFF7ED" },
-  SCO: { jersey: "#1E3A8A", collar: "#93C5FD", bg: "#EFF6FF" },
-  USA: { jersey: "#1E3A8A", collar: "#DC2626", bg: "#EFF6FF" },
-  CAN: { jersey: "#DC2626", collar: "#FFFFFF", bg: "#FEF2F2" },
-  UAE: { jersey: "#1E293B", collar: "#DC2626", bg: "#F1F5F9" },
-  OMA: { jersey: "#B91C1C", collar: "#15803D", bg: "#FEF2F2" },
-  NAM: { jersey: "#1E3A8A", collar: "#FACC15", bg: "#EFF6FF" },
-};
+import { useEffect, useState } from "react";
+import { getPlayerImageUrlById, resolvePlayerId } from "./playerMeta";
+import { useOpenPlayer } from "./PlayerNavContext";
+
+// Remember broken URLs for the session so we never repeatedly re-fetch dead images
+const FAILED_IMAGE_URLS = new Set<string>();
 
 function renderFlagContent(code: string) {
   switch (code) {
@@ -266,39 +250,83 @@ export function TeamFlag({ team, size = 34 }: { team: string; size?: number }) {
 }
 
 export function PlayerAvatar({
+  playerId,
   team,
   name,
-  shape = "square",
-  size = 48,
+  imageUrl,
+  shape = "circle",
+  size = 28,
+  className = "",
 }: {
+  playerId?: string;
   team: string;
   name: string;
+  imageUrl?: string | null;
   shape?: "square" | "circle";
   size?: number;
+  className?: string;
 }) {
-  const colors = TEAM_JERSEYS[team.toUpperCase()] ?? {
-    jersey: "#2563EB",
-    collar: "#1E3A8A",
-    bg: "#F1F5F9",
-  };
-  const radiusClass = shape === "circle" ? "rounded-full" : "rounded";
+  const resolvedId = playerId?.trim() || resolvePlayerId(team, name);
+  const candidateUrl =
+    (imageUrl !== undefined ? imageUrl?.trim() || null : getPlayerImageUrlById(resolvedId)) || null;
+
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    setFailedUrl(null);
+  }, [candidateUrl]);
+
+  const showPhoto =
+    Boolean(candidateUrl) &&
+    candidateUrl !== failedUrl &&
+    !FAILED_IMAGE_URLS.has(candidateUrl!);
+
+  const openPlayer = useOpenPlayer();
+  const hasCustomRadius = /\brounded(?:-|$|\s)/.test(className);
+  const radiusClass = hasCustomRadius ? "" : shape === "circle" ? "rounded-full" : "rounded-sm";
+  const inlineSize = className ? undefined : { width: size, height: size };
 
   return (
-    <div
-      style={{ width: size, height: size, backgroundColor: colors.bg }}
-      className={`relative flex shrink-0 items-end justify-center overflow-hidden border border-slate-200 dark:border-[#30363D] dark:!bg-[#21262D] ${radiusClass}`}
+    <span
+      style={inlineSize}
+      data-player-id={resolvedId}
+      onClick={
+        openPlayer
+          ? (e) => {
+              e.stopPropagation();
+              openPlayer(resolvedId);
+            }
+          : undefined
+      }
+      className={`relative inline-flex shrink-0 items-center justify-center overflow-hidden border border-[#CBD5E1]/80 bg-[#E2E8F0] dark:border-[#30363D] dark:bg-[#21262D] ${radiusClass} ${openPlayer ? "cursor-pointer" : ""} ${className}`}
       title={name}
     >
-      <svg viewBox="0 0 48 48" className="h-full w-full" aria-hidden="true">
-        <path d="M5 48 C5 35 14 30 24 30 C34 30 43 35 43 48 Z" fill={colors.jersey} />
-        <path d="M19 30 L24 36.5 L29 30" fill="none" stroke={colors.collar} strokeWidth="2.4" />
-        <rect x="20.5" y="23.5" width="7" height="8" rx="3" fill="#E8C39E" />
-        <ellipse cx="24" cy="17.5" rx="7.2" ry="8.4" fill="#EAC5A0" />
-        <path
-          d="M16.8 16 C16.5 10 20.5 7.5 24.5 7.7 C28.5 7.9 31.6 10.7 31.2 16 C29.5 12.1 19.2 12 16.8 16 Z"
-          fill="#1F2937"
+      {showPhoto ? (
+        <img
+          src={candidateUrl!}
+          alt={name}
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          className="h-full w-full object-cover object-top"
+          onError={() => {
+            FAILED_IMAGE_URLS.add(candidateUrl!);
+            setFailedUrl(candidateUrl!);
+          }}
         />
-      </svg>
-    </div>
+      ) : (
+        <svg
+          viewBox="0 0 40 40"
+          className="h-full w-full text-[#94A3B8] dark:text-[#64748B]"
+          aria-hidden="true"
+        >
+          <circle cx="20" cy="14.5" r="7" fill="currentColor" />
+          <path
+            d="M7 37c0-7.2 5.8-12.5 13-12.5S33 29.8 33 37"
+            fill="currentColor"
+          />
+        </svg>
+      )}
+    </span>
   );
 }

@@ -250,6 +250,16 @@ export interface StandingsUpdatedWsEvent {
   timestamp: string;
 }
 
+export interface DynamicPredictionsUpdatedWsEvent {
+  type: "dynamic_predictions_updated";
+  matchId: string;
+  loopCount: number;
+  locked: number;
+  settled: number;
+  created: number;
+  timestamp: string;
+}
+
 export type WsBroadcastEvent =
   | BallEvent
   | MatchResetEvent
@@ -262,7 +272,8 @@ export type WsBroadcastEvent =
   | LeaderboardWsEvent
   | MatchCompletedWsEvent
   | NewsCreatedWsEvent
-  | StandingsUpdatedWsEvent;
+  | StandingsUpdatedWsEvent
+  | DynamicPredictionsUpdatedWsEvent;
 
 export interface PostMatchTeamScore {
   team: string;

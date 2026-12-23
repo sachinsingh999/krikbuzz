@@ -88,6 +88,7 @@ const fixtureUpdateSchema = fixtureCreateSchema.partial().extend({
 });
 
 const playerSchema = z.object({
+  id: z.string().trim().min(2).max(120).optional(),
   name: z.string().trim().min(1).max(80),
   role: z.enum(["batter", "bowler", "allrounder", "wicketkeeper"]),
   battingOrder: z.number().int().min(1).max(20),
@@ -96,6 +97,16 @@ const playerSchema = z.object({
   canBowl: z.boolean(),
   isCaptain: z.boolean().optional(),
   isWicketkeeper: z.boolean().optional(),
+  imageUrl: z
+    .string()
+    .trim()
+    .max(500)
+    .refine(
+      (val) => val === "" || /^https?:\/\//i.test(val) || val.startsWith("/"),
+      "Photo URL must start with https://, http://, or /",
+    )
+    .nullable()
+    .optional(),
 });
 
 const teamSchema = z.object({

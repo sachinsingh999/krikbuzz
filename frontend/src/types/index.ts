@@ -101,6 +101,7 @@ export interface MatchSummary {
 }
 
 export interface TeamPlayer {
+  id?: string;
   name: string;
   role: "batter" | "bowler" | "allrounder" | "wicketkeeper";
   battingOrder: number;
@@ -109,6 +110,7 @@ export interface TeamPlayer {
   canBowl: boolean;
   isCaptain?: boolean;
   isWicketkeeper?: boolean;
+  imageUrl?: string | null;
 }
 
 export interface InternationalTeam {
@@ -521,4 +523,145 @@ export interface HistoricalRecordsOverview {
   highestTeamTotal: { team: string; runs: number; wickets: number; matchId: string } | null;
   highestSuccessfulChase: { team: string; target: number; runs: number; matchId: string } | null;
   longestWinningStreak: { team: string; streak: number } | null;
+}
+
+export type DynamicPredictionCategory = "over" | "player" | "team" | "milestone" | "match";
+export type DynamicPredictionDifficulty = "easy" | "medium" | "hard" | "expert";
+export type DynamicPredictionStatus =
+  | "created"
+  | "open"
+  | "locked"
+  | "settled"
+  | "void"
+  | "cancelled";
+
+export interface DynamicPredictionOption {
+  optionKey: string;
+  label: string;
+}
+
+export interface DynamicPredictionView {
+  id: string;
+  eventKey: string;
+  matchId: string;
+  loopCount: number;
+  innings: number;
+  templateId: string;
+  category: DynamicPredictionCategory;
+  format: string;
+  questionText: string;
+  difficulty: DynamicPredictionDifficulty;
+  rewardPoints: number;
+  playerName: string | null;
+  teamCode: string | null;
+  opponentCode: string | null;
+  eventRef: string | null;
+  status: DynamicPredictionStatus;
+  opensAt: string;
+  lockOver: number | null;
+  lockInnings: number | null;
+  winningOptionKey: string | null;
+  settledAt: string | null;
+  options: DynamicPredictionOption[];
+  userPick?: {
+    selectedOptionKey: string;
+    status: "submitted" | "won" | "lost" | "void" | "cancelled";
+    pointsAwarded: number;
+    submittedAt: string;
+  } | null;
+  resultDetail?: string | null;
+}
+
+export interface UserPredictionStatsView {
+  totalPoints: number;
+  correctCount: number;
+  incorrectCount: number;
+  voidCount: number;
+  accuracyPct: number;
+  currentStreak: number;
+  longestStreak: number;
+}
+
+export type LeaderboardScope = "match" | "daily" | "weekly" | "monthly" | "global";
+
+export interface DynamicLeaderboardEntry {
+  rank: number;
+  userId: string;
+  name: string;
+  totalPoints: number;
+  correctCount: number;
+  incorrectCount: number;
+  accuracyPct: number;
+  currentStreak: number;
+}
+
+export interface PlayerProfilePayload {
+  player: {
+    id: string;
+    name: string;
+    role: "batter" | "bowler" | "allrounder" | "wicketkeeper";
+    battingOrder: number;
+    batRating: number;
+    bowlRating: number;
+    canBowl: boolean;
+    isCaptain: boolean;
+    isWicketkeeper: boolean;
+    imageUrl: string | null;
+  };
+  team: {
+    code: string;
+    name: string;
+    membership: "full" | "associate";
+  };
+  matchesPlayed: number;
+  potmAwards: number;
+  batting: {
+    innings: number;
+    runs: number;
+    balls: number;
+    notOuts: number;
+    average: number | null;
+    strikeRate: number;
+    highestScore: string;
+    fours: number;
+    sixes: number;
+    fifties: number;
+    hundreds: number;
+  };
+  bowling: {
+    innings: number;
+    legalBalls: number;
+    overs: string;
+    runsConceded: number;
+    wickets: number;
+    dots: number;
+    economy: number;
+    average: number | null;
+    bestFigures: string;
+    threeWickets: number;
+    fiveWickets: number;
+  };
+  recentMatches: Array<{
+    matchKey: string;
+    archiveMatchId: string | null;
+    loopCount: number;
+    opponent: string;
+    status: string;
+    result: string | null;
+    bat: { runs: number; balls: number; out: boolean; fours: number; sixes: number } | null;
+    bowl: { wickets: number; runs: number; overs: string } | null;
+  }>;
+  teammates: Array<{
+    id: string;
+    name: string;
+    role: string;
+    imageUrl: string | null;
+  }>;
+  news: Array<{
+    id: string;
+    headline: string;
+    summary: string;
+    category: string;
+    publishedAt: string;
+  }>;
 }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronRight, Trophy, X } from "lucide-react";
 import { api } from "../api/client";
 import type { SeasonSummary, TeamDetailsPayload, TeamStandingRow } from "../types";
-import { TeamFlag } from "./TeamAssets";
+import { PlayerAvatar, TeamFlag } from "./TeamAssets";
 
 type SortKey = "rank" | "points" | "won" | "lost" | "played" | "nrr" | "winPct";
 
@@ -106,7 +106,7 @@ export function StandingsPage({ liveStandings, liveSeasonId, onOpenMatch }: Stan
   );
 
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-0 divide-y divide-[#D5DAE0] dark:divide-[#30363D] sm:space-y-1.5 sm:divide-y-0">
       <section className="editorial-card overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] px-4 py-3 dark:border-[#30363D]">
           <div className="flex items-center gap-2.5">
@@ -335,24 +335,48 @@ export function StandingsPage({ liveStandings, liveSeasonId, onOpenMatch }: Stan
                     </div>
                     <div className="border border-[#E2E8F0] p-3 dark:border-[#30363D]">
                       <p className="text-[10px] font-bold uppercase text-[#64748B]">Top Run Scorer</p>
-                      <p className="mt-1 truncate text-sm font-black text-[#111827] dark:text-[#F8FAFC]">
-                        {selectedTeam.leadingRunScorer?.name ?? "—"}
-                      </p>
-                      {selectedTeam.leadingRunScorer && (
-                        <p className="text-[10.5px] tabular-nums text-[#64748B]">
-                          {selectedTeam.leadingRunScorer.runs} runs ({selectedTeam.leadingRunScorer.balls}b)
-                        </p>
+                      {selectedTeam.leadingRunScorer ? (
+                        <div className="mt-1.5 flex items-center gap-2">
+                          <PlayerAvatar
+                            team={selectedTeam.team.code}
+                            name={selectedTeam.leadingRunScorer.name}
+                            shape="circle"
+                            className="h-6 w-6 sm:h-7 sm:w-7"
+                          />
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-black text-[#111827] dark:text-[#F8FAFC]">
+                              {selectedTeam.leadingRunScorer.name}
+                            </p>
+                            <p className="text-[10.5px] tabular-nums text-[#64748B]">
+                              {selectedTeam.leadingRunScorer.runs} runs ({selectedTeam.leadingRunScorer.balls}b)
+                            </p>
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="mt-1 text-sm font-black text-[#111827] dark:text-[#F8FAFC]">—</p>
                       )}
                     </div>
                     <div className="border border-[#E2E8F0] p-3 dark:border-[#30363D]">
                       <p className="text-[10px] font-bold uppercase text-[#64748B]">Top Wicket Taker</p>
-                      <p className="mt-1 truncate text-sm font-black text-[#111827] dark:text-[#F8FAFC]">
-                        {selectedTeam.leadingWicketTaker?.name ?? "—"}
-                      </p>
-                      {selectedTeam.leadingWicketTaker && (
-                        <p className="text-[10.5px] tabular-nums text-[#64748B]">
-                          {selectedTeam.leadingWicketTaker.wickets} wkts ({selectedTeam.leadingWicketTaker.runs}r)
-                        </p>
+                      {selectedTeam.leadingWicketTaker ? (
+                        <div className="mt-1.5 flex items-center gap-2">
+                          <PlayerAvatar
+                            team={selectedTeam.team.code}
+                            name={selectedTeam.leadingWicketTaker.name}
+                            shape="circle"
+                            className="h-6 w-6 sm:h-7 sm:w-7"
+                          />
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-black text-[#111827] dark:text-[#F8FAFC]">
+                              {selectedTeam.leadingWicketTaker.name}
+                            </p>
+                            <p className="text-[10.5px] tabular-nums text-[#64748B]">
+                              {selectedTeam.leadingWicketTaker.wickets} wkts ({selectedTeam.leadingWicketTaker.runs}r)
+                            </p>
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="mt-1 text-sm font-black text-[#111827] dark:text-[#F8FAFC]">—</p>
                       )}
                     </div>
                   </div>
@@ -364,13 +388,23 @@ export function StandingsPage({ liveStandings, liveSeasonId, onOpenMatch }: Stan
                     </h3>
                     <div className="mt-2 grid grid-cols-1 gap-x-4 divide-y divide-[#E2E8F0] text-xs sm:grid-cols-2 dark:divide-[#30363D]">
                       {selectedTeam.team.players.map((pl) => (
-                        <div key={pl.name} className="flex items-center justify-between py-1.5">
-                          <span className="font-semibold text-[#111827] dark:text-[#F8FAFC]">
-                            {pl.battingOrder}. {pl.name}
-                            {pl.isCaptain ? " (C)" : ""}
-                            {pl.isWicketkeeper ? " (WK)" : ""}
-                          </span>
-                          <span className="text-[10.5px] uppercase text-[#64748B]">{pl.role}</span>
+                        <div key={pl.id ?? pl.name} className="flex items-center justify-between gap-2 py-1.5">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <PlayerAvatar
+                              playerId={pl.id}
+                              team={selectedTeam.team.code}
+                              name={pl.name}
+                              imageUrl={pl.imageUrl}
+                              shape="circle"
+                              className="h-6 w-6 sm:h-7 sm:w-7"
+                            />
+                            <span className="truncate font-semibold text-[#111827] dark:text-[#F8FAFC]">
+                              {pl.battingOrder}. {pl.name}
+                              {pl.isCaptain ? " (C)" : ""}
+                              {pl.isWicketkeeper ? " (WK)" : ""}
+                            </span>
+                          </div>
+                          <span className="shrink-0 text-[10.5px] uppercase text-[#64748B]">{pl.role}</span>
                         </div>
                       ))}
                     </div>

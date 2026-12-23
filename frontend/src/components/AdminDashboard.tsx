@@ -1226,7 +1226,7 @@ export function AdminDashboard({
                   <h2 className="border-b border-[#E2E8F0] pb-2 text-sm font-bold text-[#111827] dark:border-[#30363D] dark:text-[#F8FAFC]">
                     Audited Points Correction
                   </h2>
-                  <div className="mt-3 grid grid-cols-3 gap-2">
+                  <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
                     <select
                       value={corrTeam}
                       onChange={(e) => setCorrTeam(e.target.value)}
@@ -1560,6 +1560,7 @@ export function AdminDashboard({
                         <tr className="border-b border-[#E2E8F0] bg-[#ECEFF3]/60 text-[10px] font-semibold uppercase text-[#64748B] dark:border-[#30363D] dark:bg-[#21262D]/50 dark:text-[#94A3B8]">
                           <th className="px-3 py-2">Ord</th>
                           <th className="px-2 py-2">Name</th>
+                          <th className="px-2 py-2">Photo URL</th>
                           <th className="px-2 py-2">Role</th>
                           <th className="px-2 py-2">Bat</th>
                           <th className="px-2 py-2">Bowl</th>
@@ -1585,6 +1586,17 @@ export function AdminDashboard({
                                 value={pl.name}
                                 onChange={(e) => updateDraftPlayer(idx, { name: e.target.value })}
                                 className="w-full min-w-[140px] border border-[#D5DAE0] bg-white px-2 py-1 text-xs dark:border-[#30363D] dark:bg-[#0D1117] dark:text-white"
+                              />
+                            </td>
+                            <td className="px-2 py-1.5">
+                              <input
+                                type="url"
+                                placeholder="https://..."
+                                value={pl.imageUrl ?? ""}
+                                onChange={(e) =>
+                                  updateDraftPlayer(idx, { imageUrl: e.target.value.trim() || null })
+                                }
+                                className="w-full min-w-[160px] border border-[#D5DAE0] bg-white px-2 py-1 text-xs dark:border-[#30363D] dark:bg-[#0D1117] dark:text-white"
                               />
                             </td>
                             <td className="px-2 py-1.5">

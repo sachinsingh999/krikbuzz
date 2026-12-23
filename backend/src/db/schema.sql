@@ -344,3 +344,137 @@ CREATE TABLE IF NOT EXISTS standings_corrections (
   admin_email TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- ============================================================
+-- DYNAMIC CRICKET PREDICTION ENGINE (Additive, preserves legacy `predictions`)
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS prediction_templates (
+  id TEXT PRIMARY KEY,
+  category TEXT NOT NULL CHECK (category IN ('over', 'player', 'team', 'milestone', 'match')),
+  title TEXT NOT NULL,
+  prompt_template TEXT NOT NULL,
+  settlement_rule TEXT NOT NULL,
+  base_difficulty TEXT NOT NULL CHECK (base_difficulty IN ('easy', 'medium', 'hard', 'expert')),
+  base_points INTEGER NOT NULL CHECK (base_points IN (10, 20, 30, 50)),
+  supported_formats JSONB NOT NULL DEFAULT '["T10","T20","ODI","TEST"]'::jsonb,
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS dynamic_predictions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  event_key TEXT NOT NULL UNIQUE,
+  match_id TEXT NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+  loop_count INTEGER NOT NULL DEFAULT 1,
+  innings INTEGER NOT NULL DEFAULT 1 CHECK (innings IN (1, 2)),
+  template_id TEXT NOT NULL REFERENCES prediction_templates(id) ON DELETE RESTRICT,
+  category TEXT NOT NULL CHECK (category IN ('over', 'player', 'team', 'milestone', 'match')),
+  format TEXT NOT NULL DEFAULT 'T20',
+  question_text TEXT NOT NULL,
+  parameters JSONB NOT NULL DEFAULT '{}'::jsonb,
+  settlement_rule JSONB NOT NULL DEFAULT '{}'::jsonb,
+  difficulty TEXT NOT NULL CHECK (difficulty IN ('easy', 'medium', 'hard', 'expert')),
+  reward_points INTEGER NOT NULL CHECK (reward_points IN (10, 20, 30, 50)),
+  player_name TEXT,
+  team_code TEXT,
+  opponent_code TEXT,
+  event_ref TEXT,
+  status TEXT NOT NULL DEFAULT 'open'
+    CHECK (status IN ('created', 'open', 'locked', 'settled', 'void', 'cancelled')),
+  opens_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  locks_at TIMESTAMPTZ,
+  lock_over INTEGER,
+  lock_innings INTEGER,
+  settled_at TIMESTAMPTZ,
+  winning_option_key TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_dyn_pred_match_status
+  ON dynamic_predictions (match_id, loop_count, status);
+
+CREATE INDEX IF NOT EXISTS idx_dyn_pred_category
+  ON dynamic_predictions (match_id, loop_count, category, status);
+
+CREATE TABLE IF NOT EXISTS prediction_options (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  prediction_id UUID NOT NULL REFERENCES dynamic_predictions(id) ON DELETE CASCADE,
+  option_key TEXT NOT NULL,
+  label TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (prediction_id, option_key)
+);
+
+CREATE TABLE IF NOT EXISTS user_prediction_assignments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  match_id TEXT NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+  loop_count INTEGER NOT NULL DEFAULT 1,
+  prediction_id UUID NOT NULL REFERENCES dynamic_predictions(id) ON DELETE CASCADE,
+  assigned_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (user_id, prediction_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_pred_assign_lookup
+  ON user_prediction_assignments (user_id, match_id, loop_count);
+
+CREATE TABLE IF NOT EXISTS user_predictions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  prediction_id UUID NOT NULL REFERENCES dynamic_predictions(id) ON DELETE CASCADE,
+  match_id TEXT NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+  loop_count INTEGER NOT NULL DEFAULT 1,
+  selected_option_key TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'submitted'
+    CHECK (status IN ('submitted', 'won', 'lost', 'void', 'cancelled')),
+  points_awarded INTEGER NOT NULL DEFAULT 0,
+  submitted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  settled_at TIMESTAMPTZ,
+  UNIQUE (user_id, prediction_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_predictions_match
+  ON user_predictions (match_id, loop_count, user_id);
+
+CREATE INDEX IF NOT EXISTS idx_user_predictions_settled_at
+  ON user_predictions (settled_at DESC)
+  WHERE settled_at IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS prediction_results (
+  prediction_id UUID PRIMARY KEY REFERENCES dynamic_predictions(id) ON DELETE CASCADE,
+  outcome TEXT NOT NULL CHECK (outcome IN ('settled', 'void', 'cancelled')),
+  winning_option_key TEXT,
+  evidence JSONB NOT NULL DEFAULT '{}'::jsonb,
+  detail TEXT NOT NULL,
+  settled_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS prediction_points_ledger (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  prediction_id UUID NOT NULL REFERENCES dynamic_predictions(id) ON DELETE CASCADE,
+  match_id TEXT NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+  loop_count INTEGER NOT NULL DEFAULT 1,
+  points_delta INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (user_id, prediction_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_pred_ledger_user_time
+  ON prediction_points_ledger (user_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_pred_ledger_time
+  ON prediction_points_ledger (created_at DESC);
+
+CREATE TABLE IF NOT EXISTS user_prediction_stats (
+  user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  total_points INTEGER NOT NULL DEFAULT 0,
+  correct_count INTEGER NOT NULL DEFAULT 0,
+  incorrect_count INTEGER NOT NULL DEFAULT 0,
+  void_count INTEGER NOT NULL DEFAULT 0,
+  current_streak INTEGER NOT NULL DEFAULT 0,
+  longest_streak INTEGER NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

@@ -9,7 +9,7 @@ import {
   getTeamInfo,
   getTeamPlayers,
 } from "./playerMeta";
-import { TeamFlag } from "./TeamAssets";
+import { PlayerAvatar, TeamFlag } from "./TeamAssets";
 
 export function InfoTab({
   match,
@@ -243,6 +243,14 @@ export function SquadsTab({ stats }: { stats: MatchStatsSnapshot | null }) {
                 <span className="w-5 text-right font-semibold tabular-nums text-[#64748B]">
                   {idx + 1}.
                 </span>
+                <PlayerAvatar
+                  playerId={meta?.id}
+                  team={activeTeam}
+                  name={name}
+                  imageUrl={meta?.imageUrl}
+                  shape="circle"
+                  className="h-6 w-6 sm:h-7 sm:w-7"
+                />
                 <div>
                   <p className="font-semibold text-[#111827] dark:text-[#F8FAFC]">
                     {name}
@@ -283,8 +291,13 @@ export function OversTab({
   balls: BallEvent[];
   stats: MatchStatsSnapshot | null;
 }) {
+  const [selectedInnings, setSelectedInnings] = useState<number | null>(null);
+  const inningsList = stats?.innings ?? [];
   const activeInnings =
-    stats && stats.innings.length > 0 ? stats.innings[stats.innings.length - 1] : null;
+    (selectedInnings !== null
+      ? inningsList.find((i) => i.innings === selectedInnings)
+      : undefined) ??
+    (inningsList.length > 0 ? inningsList[inningsList.length - 1] : null);
   const oversSummary = [...(activeInnings?.overByOver ?? [])].reverse();
   const currentLoop = stats?.loopCount ?? balls[0]?.loopCount ?? 1;
 
@@ -304,16 +317,41 @@ export function OversTab({
 
   return (
     <section className="editorial-card overflow-hidden">
-      <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-3 dark:border-[#30363D]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] px-4 py-2.5 dark:border-[#30363D]">
         <div className="flex items-center gap-2">
           <Clock className="h-4 w-4 text-[#475569] dark:text-[#94A3B8]" aria-hidden="true" />
-          <h2 className="text-[14.5px] font-bold text-[#111827] dark:text-[#F8FAFC]">
+          <h2 className="text-[14px] font-bold text-[#111827] dark:text-[#F8FAFC]">
             Overs — {activeInnings.battingTeam}
           </h2>
+          {inningsList.length > 1 && (
+            <div className="ml-2 flex border border-[#D5DAE0] dark:border-[#30363D]">
+              {inningsList.map((inn) => (
+                <button
+                  key={inn.innings}
+                  type="button"
+                  onClick={() => setSelectedInnings(inn.innings)}
+                  className={`px-2 py-0.5 text-[10.5px] font-bold uppercase ${
+                    inn.innings === activeInnings.innings
+                      ? "bg-[#DC2626] text-white"
+                      : "text-[#475569] hover:bg-slate-100 dark:text-[#94A3B8] dark:hover:bg-[#21262D]"
+                  }`}
+                >
+                  {inn.battingTeam}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         <span className="text-xs font-bold tabular-nums text-[#475569] dark:text-[#94A3B8]">
           {activeInnings.runs}/{activeInnings.wickets} ({activeInnings.overs})
         </span>
+      </div>
+
+      {/* Column Headers matching crisp cricket over table */}
+      <div className="grid grid-cols-[72px_1fr_56px] border-b border-[#E2E8F0] bg-[#ECEFF3]/70 text-[11px] font-semibold text-[#475569] dark:border-[#30363D] dark:bg-[#21262D]/50 dark:text-[#94A3B8]">
+        <div className="px-3 py-2 text-center">Overs</div>
+        <div className="px-3 py-2">Balls</div>
+        <div className="px-3 py-2 text-center">Runs</div>
       </div>
 
       <ul className="divide-y divide-[#E2E8F0] dark:divide-[#30363D]">
@@ -326,37 +364,66 @@ export function OversTab({
                 b.over === o.over,
             )
             .sort((a, b) => a.seq - b.seq);
+          const lastBall = overBalls[overBalls.length - 1] ?? null;
+          const bowlers = Array.from(new Set(overBalls.map((b) => b.bowler)));
+          const batters = Array.from(new Set(overBalls.map((b) => b.batter)));
+          const matchupLabel =
+            bowlers.length > 0 && batters.length > 0
+              ? `${bowlers.join(" / ")} to ${batters.join(" & ")}`
+              : null;
+
           return (
-            <li key={o.over} className="px-4 py-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-[#111827] dark:text-[#F8FAFC]">
-                  Over {o.over}
+            <li
+              key={o.over}
+              className="grid grid-cols-[72px_1fr_56px] items-stretch"
+            >
+              {/* Over number + score at end of over */}
+              <div className="flex flex-col items-center justify-center border-r border-dashed border-[#D5DAE0] px-2 py-3 text-center dark:border-[#30363D]">
+                <span className="text-[12.5px] font-bold text-[#111827] dark:text-[#F8FAFC]">
+                  Ov {o.over}
                 </span>
-                <span className="text-xs font-semibold tabular-nums text-[#475569] dark:text-[#94A3B8]">
-                  {o.runs} {o.runs === 1 ? "run" : "runs"}
-                  {o.wickets > 0 && (
-                    <span className="ml-1.5 font-bold text-[#B91C1C] dark:text-[#EF4444]">
-                      · {o.wickets}W
-                    </span>
-                  )}
+                <span className="mt-0.5 text-[11px] font-medium tabular-nums text-[#64748B] dark:text-[#94A3B8]">
+                  {lastBall ? `${lastBall.score.runs}-${lastBall.score.wickets}` : "—"}
                 </span>
               </div>
-              <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                {overBalls.length > 0 ? (
-                  overBalls.map((b) => {
-                    const badge = ballBadge(b);
-                    return (
-                      <span
-                        key={b.seq}
-                        className={`flex h-6 min-w-[24px] items-center justify-center rounded-none px-1.5 text-[11px] font-bold tabular-nums ${badge.className}`}
-                      >
-                        {badge.label}
-                      </span>
-                    );
-                  })
-                ) : (
-                  <span className="text-[11px] text-[#64748B]">
-                    Earlier over (extras: {o.extras})
+
+              {/* Bowler-to-batters line + rounded ball pills */}
+              <div className="min-w-0 px-3.5 py-3">
+                {matchupLabel && (
+                  <p className="mb-2 truncate text-[12px] font-medium text-[#475569] dark:text-[#CBD5E1]">
+                    {matchupLabel}
+                  </p>
+                )}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {overBalls.length > 0 ? (
+                    overBalls.map((b) => {
+                      const badge = ballBadge(b);
+                      const isDot = b.legal && !b.isWicket && b.totalRuns === 0;
+                      return (
+                        <span
+                          key={b.seq}
+                          className={`flex h-7 min-w-[28px] items-center justify-center rounded-full px-1.5 text-[11px] font-bold tabular-nums ${badge.className}`}
+                        >
+                          {isDot ? "•" : badge.label}
+                        </span>
+                      );
+                    })
+                  ) : (
+                    <span className="text-[11px] text-[#64748B]">
+                      Earlier over (extras: {o.extras})
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Runs total */}
+              <div className="flex flex-col items-center justify-center border-l border-dashed border-[#D5DAE0] px-2 py-3 text-center dark:border-[#30363D]">
+                <span className="text-[14px] font-black tabular-nums text-[#111827] dark:text-[#F8FAFC]">
+                  {o.runs}
+                </span>
+                {o.wickets > 0 && (
+                  <span className="text-[10px] font-bold text-[#DC2626] dark:text-[#EF4444]">
+                    {o.wickets}W
                   </span>
                 )}
               </div>

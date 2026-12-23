@@ -1,14 +1,21 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
-  ArrowLeft,
+  Archive,
   Bell,
   BellOff,
+  Download,
+  Home,
   LogOut,
+  Menu,
   Moon,
-  Search,
+  Newspaper,
+  Radio,
+  Sparkles,
   Sun,
+  Trophy,
   UserRound,
   WifiOff,
+  X,
   Zap,
 } from "lucide-react";
 import { api, ApiError } from "./api/client";
@@ -20,11 +27,15 @@ import { ChatTab } from "./components/ChatTab";
 import { LeaderboardTab } from "./components/LeaderboardTab";
 import { LandingPage } from "./components/LandingPage";
 import { LiveCardView } from "./components/LiveCardView";
-import { GraphsTab, InfoTab, OversTab, SquadsTab } from "./components/MatchTabsExtras";
+import { GraphsTab } from "./components/GraphsTab";
+import { InfoTab, OversTab, SquadsTab } from "./components/MatchTabsExtras";
 import { NewsPage } from "./components/NewsPage";
 import { registerTeamsCatalog } from "./components/playerMeta";
 import { PredictTab } from "./components/PredictTab";
+import { PlayerNavProvider } from "./components/PlayerNavContext";
+import { PlayerProfilePage } from "./components/PlayerProfilePage";
 import { PostMatchSummary } from "./components/PostMatchSummary";
+import { ScorecardTab } from "./components/ScorecardTab";
 import { StandingsPage } from "./components/StandingsPage";
 import { SummaryTab } from "./components/SummaryTab";
 import { TeamFlag } from "./components/TeamAssets";
@@ -49,6 +60,7 @@ import type {
 type TabId =
   | "info"
   | "live"
+  | "scorecard"
   | "report"
   | "squads"
   | "overs"
@@ -62,6 +74,7 @@ type TabId =
 const TABS: Array<{ id: TabId; label: string }> = [
   { id: "info", label: "Info" },
   { id: "live", label: "Live" },
+  { id: "scorecard", label: "Scorecard" },
   { id: "report", label: "Report" },
   { id: "squads", label: "Squads" },
   { id: "overs", label: "Overs" },
@@ -125,21 +138,33 @@ const VALID_ADMIN_SECTIONS = new Set<AdminSection>([
 ]);
 
 function parseRouteFromPathname(pathname: string): {
-  view: "home" | "match" | "news" | "archives" | "admin" | "rankings";
+  view: "home" | "match" | "news" | "archives" | "admin" | "rankings" | "player";
   matchId: string;
   tab: TabId;
   articleId: string | null;
+  playerId: string | null;
   adminSection: AdminSection;
 } {
   const cleaned = pathname.replace(/\/+$/, "") || "/";
   if (cleaned === "/" || cleaned === "/home") {
-    return { view: "home", matchId: MATCH_ID, tab: "live", articleId: null, adminSection: "overview" };
+    return { view: "home", matchId: MATCH_ID, tab: "live", articleId: null, playerId: null, adminSection: "overview" };
+  }
+  const playerRoute = cleaned.match(/^\/players\/([^/]+)$/);
+  if (playerRoute) {
+    return {
+      view: "player",
+      matchId: MATCH_ID,
+      tab: "live",
+      articleId: null,
+      playerId: decodeURIComponent(playerRoute[1]),
+      adminSection: "overview",
+    };
   }
   if (cleaned === "/rankings" || cleaned === "/standings") {
-    return { view: "rankings", matchId: MATCH_ID, tab: "live", articleId: null, adminSection: "overview" };
+    return { view: "rankings", matchId: MATCH_ID, tab: "live", articleId: null, playerId: null, adminSection: "overview" };
   }
   if (cleaned === "/admin") {
-    return { view: "admin", matchId: MATCH_ID, tab: "live", articleId: null, adminSection: "overview" };
+    return { view: "admin", matchId: MATCH_ID, tab: "live", articleId: null, playerId: null, adminSection: "overview" };
   }
   const adminRoute = cleaned.match(/^\/admin\/([^/]+)$/);
   if (adminRoute) {
@@ -149,14 +174,15 @@ function parseRouteFromPathname(pathname: string): {
       matchId: MATCH_ID,
       tab: "live",
       articleId: null,
+      playerId: null,
       adminSection: VALID_ADMIN_SECTIONS.has(raw) ? raw : "overview",
     };
   }
   if (cleaned === "/archives") {
-    return { view: "archives", matchId: MATCH_ID, tab: "live", articleId: null, adminSection: "overview" };
+    return { view: "archives", matchId: MATCH_ID, tab: "live", articleId: null, playerId: null, adminSection: "overview" };
   }
   if (cleaned === "/news") {
-    return { view: "news", matchId: MATCH_ID, tab: "live", articleId: null, adminSection: "overview" };
+    return { view: "news", matchId: MATCH_ID, tab: "live", articleId: null, playerId: null, adminSection: "overview" };
   }
   const newsRoute = cleaned.match(/^\/news\/([^/]+)$/);
   if (newsRoute) {
@@ -165,6 +191,7 @@ function parseRouteFromPathname(pathname: string): {
       matchId: MATCH_ID,
       tab: "live",
       articleId: decodeURIComponent(newsRoute[1]),
+      playerId: null,
       adminSection: "overview",
     };
   }
@@ -174,19 +201,21 @@ function parseRouteFromPathname(pathname: string): {
     const rawTab = matchRoute[2] as TabId | undefined;
     const defaultTab: TabId = matchId === MATCH_ID ? "live" : "report";
     const tab = rawTab && VALID_TAB_IDS.has(rawTab) ? rawTab : defaultTab;
-    return { view: "match", matchId, tab, articleId: null, adminSection: "overview" };
+    return { view: "match", matchId, tab, articleId: null, playerId: null, adminSection: "overview" };
   }
-  return { view: "home", matchId: MATCH_ID, tab: "live", articleId: null, adminSection: "overview" };
+  return { view: "home", matchId: MATCH_ID, tab: "live", articleId: null, playerId: null, adminSection: "overview" };
 }
 
 function buildRouteUrl(
-  view: "home" | "match" | "news" | "archives" | "admin" | "rankings",
+  view: "home" | "match" | "news" | "archives" | "admin" | "rankings" | "player",
   matchId: string,
   tab: TabId,
   articleId?: string | null,
   adminSection?: AdminSection,
+  playerId?: string | null,
 ): string {
   if (view === "home") return "/";
+  if (view === "player") return playerId ? `/players/${encodeURIComponent(playerId)}` : "/";
   if (view === "rankings") return "/rankings";
   if (view === "admin") {
     return adminSection && adminSection !== "overview" ? `/admin/${adminSection}` : "/admin";
@@ -205,11 +234,13 @@ export default function App() {
           matchId: MATCH_ID,
           tab: "live" as TabId,
           articleId: null,
+          playerId: null,
           adminSection: "overview" as AdminSection,
         },
   ).current;
 
-  const [view, setView] = useState<"home" | "match" | "news" | "archives" | "admin" | "rankings">(initialRoute.view);
+  const [view, setView] = useState<"home" | "match" | "news" | "archives" | "admin" | "rankings" | "player">(initialRoute.view);
+  const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(initialRoute.playerId);
   const [adminSection, setAdminSection] = useState<AdminSection>(initialRoute.adminSection);
   const [liveStandings, setLiveStandings] = useState<TeamStandingRow[] | null>(null);
   const [liveSeasonId, setLiveSeasonId] = useState<string | null>(null);
@@ -260,6 +291,7 @@ export default function App() {
   const [archiveError, setArchiveError] = useState<string | null>(null);
   const archiveReqRef = useRef(0);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [dynamicPredTick, setDynamicPredTick] = useState(0);
   const [lastScored, setLastScored] = useState<{
     over: number;
     innings: number;
@@ -286,9 +318,30 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [matchesDrawerOpen, setMatchesDrawerOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isOffline, setIsOffline] = useState<boolean>(() =>
     typeof navigator !== "undefined" ? !navigator.onLine : false,
   );
+  const [offlineSavedAt, setOfflineSavedAt] = useState<number | null>(() => {
+    try {
+      const raw = localStorage.getItem(OFFLINE_CACHE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as { savedAt?: number };
+      return typeof parsed.savedAt === "number" ? parsed.savedAt : null;
+    } catch {
+      return null;
+    }
+  });
+  const [installPrompt, setInstallPrompt] = useState<{
+    prompt: () => Promise<void>;
+    userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+  } | null>(null);
+  const [wicketToast, setWicketToast] = useState<{
+    seq: number;
+    title: string;
+    body: string;
+  } | null>(null);
+  const wicketToastTimer = useRef<number | null>(null);
   const [wicketAlerts, setWicketAlerts] = useState<boolean>(() => {
     try {
       return (
@@ -303,16 +356,65 @@ export default function App() {
   const wicketAlertsRef = useRef(wicketAlerts);
   wicketAlertsRef.current = wicketAlerts;
 
+  const pushSystemNotification = useCallback(
+    async (title: string, body: string, tag: string, url = "/matches/demo/live") => {
+      if (typeof Notification === "undefined" || Notification.permission !== "granted") {
+        return;
+      }
+      try {
+        if ("serviceWorker" in navigator) {
+          const reg = await navigator.serviceWorker.getRegistration();
+          if (reg?.showNotification) {
+            await reg.showNotification(title, {
+              body,
+              icon: "/icon.svg",
+              badge: "/icon.svg",
+              tag,
+              data: { url },
+            });
+            return;
+          }
+        }
+        const n = new Notification(title, { body, icon: "/icon.svg", tag });
+        n.onclick = () => window.focus();
+      } catch {
+        // Ignore environments blocking Notification constructor
+      }
+    },
+    [],
+  );
+
   useEffect(() => {
     const onOnline = () => setIsOffline(false);
     const onOffline = () => setIsOffline(true);
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(
+        e as unknown as {
+          prompt: () => Promise<void>;
+          userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+        },
+      );
+    };
+    const onAppInstalled = () => setInstallPrompt(null);
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
+    window.addEventListener("beforeinstallprompt", onBeforeInstall);
+    window.addEventListener("appinstalled", onAppInstalled);
     return () => {
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
+      window.removeEventListener("beforeinstallprompt", onBeforeInstall);
+      window.removeEventListener("appinstalled", onAppInstalled);
     };
   }, []);
+
+  const handleInstallApp = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    const choice = await installPrompt.userChoice.catch(() => ({ outcome: "dismissed" as const }));
+    if (choice.outcome === "accepted") setInstallPrompt(null);
+  };
 
   const toggleWicketAlerts = async () => {
     if (typeof Notification === "undefined") return;
@@ -328,6 +430,13 @@ export default function App() {
     const enabled = perm === "granted";
     setWicketAlerts(enabled);
     localStorage.setItem(WICKET_ALERTS_KEY, enabled ? "true" : "false");
+    if (enabled) {
+      void pushSystemNotification(
+        "Wicket Alerts Enabled",
+        "You'll receive live notifications whenever a wicket falls.",
+        "krikbuzz-alerts-on",
+      );
+    }
   };
 
   const statsRefreshTimer = useRef<number | null>(null);
@@ -421,10 +530,12 @@ export default function App() {
         setStats(stRes);
         setSummaries(sumRes.summaries);
         try {
+          const savedAt = Date.now();
           localStorage.setItem(
             OFFLINE_CACHE_KEY,
-            JSON.stringify({ match: found, stats: stRes, savedAt: Date.now() }),
+            JSON.stringify({ match: found, stats: stRes, savedAt }),
           );
+          setOfflineSavedAt(savedAt);
         } catch {
           // Ignore storage quota errors
         }
@@ -537,22 +648,14 @@ export default function App() {
           },
         ]);
       }
-      if (
-        !isCatchUp &&
-        ball.isWicket &&
-        wicketAlertsRef.current &&
-        typeof Notification !== "undefined" &&
-        Notification.permission === "granted"
-      ) {
-        try {
-          const n = new Notification(`WICKET! ${ball.score.runs}/${ball.score.wickets} (${ball.score.overs})`, {
-            body: `${ball.bowler} gets ${ball.batter} (${ball.wicketType ?? "out"})`,
-            icon: "/icon.svg",
-            tag: `wicket-${ball.seq}`,
-          });
-          n.onclick = () => window.focus();
-        } catch {
-          // Ignore environments blocking Notification constructor
+      if (!isCatchUp && ball.isWicket) {
+        const title = `WICKET! ${ball.score.runs}/${ball.score.wickets} (${ball.score.overs})`;
+        const body = `${ball.bowler} gets ${ball.batter} (${ball.wicketType ?? "out"})`;
+        if (wicketAlertsRef.current) {
+          setWicketToast({ seq: ball.seq, title, body });
+          if (wicketToastTimer.current) window.clearTimeout(wicketToastTimer.current);
+          wicketToastTimer.current = window.setTimeout(() => setWicketToast(null), 5000);
+          void pushSystemNotification(title, body, `wicket-${ball.seq}`, `/matches/${MATCH_ID}/live`);
         }
       }
       setBalls((prev) => {
@@ -701,6 +804,9 @@ export default function App() {
       );
       appendNews([articleToFeedItem(article)]);
     },
+    onDynamicPredictionsUpdated: () => {
+      setDynamicPredTick((n) => n + 1);
+    },
     onMatchReset: () => {
       setStats(null);
       setMatch((prev) =>
@@ -786,6 +892,18 @@ export default function App() {
     pushUrl(buildRouteUrl("archives", MATCH_ID, "live"));
   }, [pushUrl]);
 
+  const openPlayer = useCallback(
+    (playerId: string) => {
+      setMatchesDrawerOpen(false);
+      setMobileMenuOpen(false);
+      setSelectedPlayerId(playerId);
+      setView("player");
+      pushUrl(buildRouteUrl("player", MATCH_ID, "live", null, undefined, playerId));
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    },
+    [pushUrl],
+  );
+
   const openAdmin = useCallback(
     (section: AdminSection = "overview") => {
       setMatchesDrawerOpen(false);
@@ -845,6 +963,7 @@ export default function App() {
       setSelectedMatchId(route.matchId);
       setActiveTab(route.tab);
       setSelectedArticleId(route.articleId);
+      setSelectedPlayerId(route.playerId);
       setAdminSection(route.adminSection);
       if (route.view === "match" && route.matchId !== MATCH_ID) {
         loadArchiveData(route.matchId);
@@ -992,7 +1111,7 @@ export default function App() {
       <header className="sticky top-0 z-30">
         {/* Tier 1: Charcoal / Graphite Brand & Navigation Bar */}
         <div className="border-b border-[#30363D]/60 bg-[#111827] text-white dark:border-[#30363D] dark:bg-[#161B22]">
-          <div className="mx-auto flex h-12 max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6">
+          <div className="mx-auto flex h-12 max-w-[1600px] items-center justify-between gap-3 px-2 sm:px-3">
             {/* Left: krikbuzz wordmark + essential top-level links */}
             <div className="flex h-full min-w-0 items-center gap-6">
               <button
@@ -1094,120 +1213,225 @@ export default function App() {
                 </span>
               )}
 
-              {typeof Notification !== "undefined" && (
+              {/* Compact Utility Icon Group */}
+              <div className="flex items-center gap-0.5">
+                {installPrompt && (
+                  <button
+                    type="button"
+                    onClick={() => void handleInstallApp()}
+                    aria-label="Install Krikbuzz app"
+                    title="Install Krikbuzz app (works offline)"
+                    className="hidden h-8 w-8 items-center justify-center rounded-none text-slate-300 transition hover:bg-white/10 hover:text-white sm:inline-flex"
+                  >
+                    <Download className="h-[15px] w-[15px]" aria-hidden="true" />
+                  </button>
+                )}
+
+                {typeof Notification !== "undefined" && (
+                  <button
+                    type="button"
+                    onClick={() => void toggleWicketAlerts()}
+                    aria-label={wicketAlerts ? "Disable wicket alerts" : "Enable wicket alerts"}
+                    aria-pressed={wicketAlerts}
+                    title={wicketAlerts ? "Wicket alerts ON" : "Enable wicket notifications"}
+                    className={`flex h-8 w-8 items-center justify-center rounded-none transition ${
+                      wicketAlerts
+                        ? "bg-[#DC2626]/20 text-[#FCA5A5] hover:bg-[#DC2626]/30"
+                        : "text-slate-300 hover:bg-white/10 hover:text-white"
+                    }`}
+                  >
+                    {wicketAlerts ? (
+                      <Bell className="h-[15px] w-[15px]" aria-hidden="true" />
+                    ) : (
+                      <BellOff className="h-[15px] w-[15px]" aria-hidden="true" />
+                    )}
+                  </button>
+                )}
+
                 <button
                   type="button"
-                  onClick={() => void toggleWicketAlerts()}
-                  aria-label={wicketAlerts ? "Disable wicket alerts" : "Enable wicket alerts"}
-                  aria-pressed={wicketAlerts}
-                  title={wicketAlerts ? "Wicket alerts ON" : "Enable wicket notifications"}
-                  className={`flex h-8 w-8 items-center justify-center rounded-sm transition ${
-                    wicketAlerts
-                      ? "bg-[#EF4444]/20 text-[#FCA5A5]"
-                      : "text-slate-300 hover:bg-white/10 hover:text-white"
-                  }`}
+                  onClick={() => setDarkMode((d) => !d)}
+                  aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}
+                  title={darkMode ? "Light mode" : "Dark mode"}
+                  className="flex h-8 w-8 items-center justify-center rounded-none text-slate-300 transition hover:bg-white/10 hover:text-white"
                 >
-                  {wicketAlerts ? <Bell className="h-4 w-4" /> : <BellOff className="h-4 w-4" />}
+                  {darkMode ? (
+                    <Sun className="h-[15px] w-[15px]" aria-hidden="true" />
+                  ) : (
+                    <Moon className="h-[15px] w-[15px]" aria-hidden="true" />
+                  )}
                 </button>
-              )}
+              </div>
 
-              <button
-                type="button"
-                onClick={() => setDarkMode((d) => !d)}
-                aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}
-                title={darkMode ? "Light mode" : "Dark mode"}
-                className="flex h-8 w-8 items-center justify-center rounded-sm text-slate-300 transition hover:bg-white/10 hover:text-white"
-              >
-                {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-              </button>
+              <span className="mx-1.5 hidden h-4 w-px bg-white/15 sm:block" aria-hidden="true" />
 
+              {/* Ask AI Trigger */}
               <button
                 type="button"
                 onClick={() => navigateTab("ask")}
-                className="ml-1 hidden h-8 items-center gap-1.5 rounded-sm border border-white/15 bg-white/10 px-2.5 text-xs font-semibold text-white transition hover:bg-white/20 sm:inline-flex"
+                className="hidden h-8 items-center gap-1.5 rounded-none bg-white/[0.08] px-3 text-[12px] font-semibold tracking-tight text-slate-100 transition hover:bg-white/[0.15] hover:text-white sm:inline-flex"
               >
-                <Search className="h-3.5 w-3.5 text-slate-300" aria-hidden="true" />
+                <Sparkles className="h-3.5 w-3.5 text-[#F87171]" aria-hidden="true" />
                 <span>Ask AI</span>
               </button>
 
+              {/* Account Control */}
               {user ? (
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  title={`Signed in as ${user.name} — click to sign out`}
-                  className="ml-1 inline-flex h-8 items-center gap-1.5 rounded-sm border border-white/15 bg-white/10 px-2.5 text-xs font-semibold text-white transition hover:bg-white/20"
-                >
-                  <UserRound className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span className="max-w-[80px] truncate">{user.name}</span>
-                  <LogOut className="h-3 w-3 opacity-75" aria-hidden="true" />
-                </button>
+                <div className="ml-1 inline-flex h-8 items-center rounded-none bg-white/[0.08] text-[12px] font-semibold text-white">
+                  <span
+                    className="inline-flex h-full items-center gap-2 pl-2.5 pr-2"
+                    title={`Signed in as ${user.name}`}
+                  >
+                    <span className="inline-flex h-5 w-5 items-center justify-center bg-[#DC2626] text-[10px] font-bold uppercase text-white">
+                      {user.name.trim().charAt(0) || "U"}
+                    </span>
+                    <span className="max-w-[84px] truncate text-slate-100">{user.name}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    aria-label="Sign out"
+                    title="Sign out"
+                    className="inline-flex h-full items-center border-l border-white/10 px-2 text-slate-400 transition hover:bg-white/10 hover:text-[#FCA5A5]"
+                  >
+                    <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
               ) : (
                 <button
                   type="button"
                   onClick={() => setAuthModalOpen(true)}
                   aria-label="Sign in"
                   title="Sign in"
-                  className="ml-1 inline-flex h-8 items-center gap-1.5 rounded-sm bg-[#DC2626] px-3 text-xs font-semibold text-white transition hover:bg-[#B91C1C]"
+                  className="ml-1 inline-flex h-8 items-center gap-1.5 rounded-none bg-[#DC2626] px-3 text-[12px] font-semibold text-white transition hover:bg-[#B91C1C]"
                 >
                   <UserRound className="h-3.5 w-3.5" aria-hidden="true" />
                   <span className="hidden sm:inline">Sign In</span>
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen((o) => !o)}
+                aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
+                aria-expanded={mobileMenuOpen}
+                className="ml-0.5 flex h-8 w-8 items-center justify-center rounded-none text-slate-200 transition hover:bg-white/10 hover:text-white lg:hidden"
+              >
+                {mobileMenuOpen ? <X className="h-4.5 w-4.5" /> : <Menu className="h-4.5 w-4.5" />}
+              </button>
             </div>
           </div>
-        </div>
 
-        {/* Tier 2: MATCHES Live Ticker Bar */}
-        <div
-          ref={matchesDrawerRef}
-          className="relative border-b border-[#30363D]/40 bg-[#1F2937] text-white dark:border-[#30363D] dark:bg-[#0D1117]"
-        >
-          <div className="mx-auto flex h-8 max-w-[1440px] items-stretch justify-between px-4 sm:px-6">
-            <div className="flex min-w-0 flex-1 items-stretch overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              <button
-                type="button"
-                onClick={openArchives}
-                className="shrink-0 bg-[#DC2626] px-3 text-[10.5px] font-bold uppercase tracking-wider text-white hover:bg-[#B91C1C]"
-              >
-                Matches
-              </button>
-
-              <button
-                type="button"
-                onClick={() => selectMatch(MATCH_ID)}
-                className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap border-r border-r-white/10 px-3 text-[11.5px] font-medium transition hover:bg-white/10 ${
-                  !isArchiveView ? "bg-white/10 text-white" : "text-slate-200"
-                }`}
-              >
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    match?.status === "paused" ? "bg-[#F59E0B]" : "bg-[#EF4444]"
-                  }`}
-                  aria-hidden="true"
-                />
-                <span>
-                  {match?.teamA ?? "IND"} vs {match?.teamB ?? "AUS"} ·{" "}
-                  <strong className="tabular-nums">{liveTickerScore}</strong>
-                </span>
-              </button>
-
-              {completedMatches.map((m) => {
-                const shortId = m.id.replace("demo-match-", "#");
-                const isSelected = selectedMatchId === m.id;
-                return (
+          {/* Mobile / Tablet Navigation Drawer */}
+          {mobileMenuOpen && (
+            <nav
+              aria-label="Mobile navigation"
+              className="border-t border-[#30363D] bg-[#161B22] px-4 py-2 lg:hidden"
+            >
+              <div className="grid grid-cols-2 gap-1 text-xs font-semibold sm:grid-cols-3">
+                {[
+                  { label: "Live Scores", active: view === "match" && activeTab === "live", onClick: () => navigateTab("live") },
+                  { label: "News", active: view === "news", onClick: () => openNews(null) },
+                  { label: "Predict", active: view === "match" && activeTab === "predict", onClick: () => navigateTab("predict") },
+                  { label: "Rankings", active: view === "rankings", onClick: () => openRankings() },
+                  { label: "Archives", active: view === "archives", onClick: () => openArchives() },
+                  { label: "Ask AI", active: view === "match" && activeTab === "ask", onClick: () => navigateTab("ask") },
+                  ...(user?.role === "admin"
+                    ? [{ label: "Admin", active: view === "admin", onClick: () => openAdmin("overview") }]
+                    : []),
+                ].map((item) => (
                   <button
-                    key={m.id}
+                    key={item.label}
                     type="button"
-                    onClick={() => selectMatch(m.id)}
-                    title={`Open full report — ${m.title}: ${m.result ?? "Completed"}`}
-                    className={`flex shrink-0 items-center whitespace-nowrap border-r border-r-white/10 px-3 text-[11.5px] transition hover:bg-white/10 hover:text-white ${
-                      isSelected ? "bg-white/15 font-semibold text-white" : "text-slate-300"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      item.onClick();
+                    }}
+                    className={`rounded-sm px-3 py-2 text-left transition ${
+                      item.active
+                        ? "bg-[#DC2626] text-white"
+                        : "text-slate-200 hover:bg-white/10"
                     }`}
                   >
-                    {m.teamA} vs {m.teamB} {shortId} · {m.result ?? "Done"}
+                    {item.label}
                   </button>
-                );
-              })}
+                ))}
+              </div>
+            </nav>
+          )}
+        </div>
+
+        {/* Tier 2: MATCHES Live Ticker Bar (hidden on mobile) */}
+        <div
+          ref={matchesDrawerRef}
+          className="relative hidden border-b border-[#30363D]/50 bg-[#1B2430] text-white dark:border-[#30363D] dark:bg-[#0D1117] sm:block"
+        >
+          <div className="mx-auto flex h-9 max-w-[1600px] items-stretch justify-between px-2.5 sm:px-3">
+            <button
+              type="button"
+              onClick={openArchives}
+              className="my-1.5 mr-2 shrink-0 bg-[#DC2626] px-2.5 text-[10px] font-extrabold uppercase tracking-wider text-white transition hover:bg-[#B91C1C]"
+            >
+              Matches
+            </button>
+
+            <div className="relative flex min-w-0 flex-1 items-stretch">
+              <div className="flex min-w-0 flex-1 items-stretch gap-0.5 overflow-x-auto pr-8 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <button
+                  type="button"
+                  onClick={() => selectMatch(MATCH_ID)}
+                  className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 text-[11.5px] transition hover:bg-white/5 ${
+                    !isArchiveView
+                      ? "border-[#EF4444] font-semibold text-white"
+                      : "border-transparent text-slate-200"
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      match?.status === "paused" ? "bg-[#F59E0B]" : "bg-[#EF4444]"
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span>{match?.teamA ?? "IND"} vs {match?.teamB ?? "AUS"}</span>
+                  <strong className="ml-0.5 font-extrabold tabular-nums text-white">
+                    {liveTickerScore}
+                  </strong>
+                </button>
+
+                {completedMatches.map((m) => {
+                  const isSelected = selectedMatchId === m.id;
+                  const shortResult = (() => {
+                    const r = m.result ?? "";
+                    const hit = r.match(/^([A-Z]{2,4})\s+won\s+by\s+(\d+)\s+(wicket|run)/i);
+                    if (hit) return `${hit[1]} ${hit[2]}${hit[3].toLowerCase().startsWith("w") ? "w" : "r"}`;
+                    if (/tie/i.test(r)) return "Tied";
+                    return "FT";
+                  })();
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => selectMatch(m.id)}
+                      title={`${m.teamA} vs ${m.teamB} — ${m.result ?? "Completed"}`}
+                      className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 text-[11px] transition hover:bg-white/5 hover:text-white ${
+                        isSelected
+                          ? "border-[#EF4444] font-semibold text-white"
+                          : "border-transparent text-slate-400"
+                      }`}
+                    >
+                      <span className="font-semibold text-slate-200">
+                        {m.teamA}–{m.teamB}
+                      </span>
+                      <span className="tabular-nums text-slate-400">{shortResult}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Subtle right fade so scrolling text never cuts off harshly */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-[#1B2430] to-transparent dark:from-[#0D1117]"
+              />
             </div>
 
             <button
@@ -1215,7 +1439,7 @@ export default function App() {
               onClick={() => setMatchesDrawerOpen((open) => !open)}
               aria-expanded={matchesDrawerOpen}
               aria-controls="all-matches-dropdown"
-              className="flex shrink-0 items-center gap-1 border-l border-white/15 bg-[#1F2937] pl-3 pr-1 text-[10.5px] font-bold uppercase tracking-wider text-slate-200 transition hover:text-white dark:bg-[#0D1117]"
+              className="flex shrink-0 items-center gap-1 pl-2.5 pr-1 text-[10.5px] font-bold uppercase tracking-wider text-slate-300 transition hover:text-white"
             >
               <span>All{completedMatches.length > 0 ? ` (${completedMatches.length})` : ""}</span>
               <span
@@ -1233,7 +1457,7 @@ export default function App() {
               id="all-matches-dropdown"
               className="absolute inset-x-0 top-full z-40 border-b border-[#30363D] bg-[#161B22] shadow-lg"
             >
-              <div className="mx-auto max-w-[1440px] px-4 py-3 sm:px-6">
+              <div className="mx-auto max-w-[1600px] px-2 py-3 sm:px-3">
                 <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-[#30363D] pb-2">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300">
                     All Previous Matches ({completedMatches.length})
@@ -1301,8 +1525,19 @@ export default function App() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1440px] space-y-2.5 px-4 py-2.5 pb-10 sm:px-5">
-        {view === "home" ? (
+      <PlayerNavProvider value={openPlayer}>
+      <main className="mx-auto w-full max-w-[1600px] space-y-0 px-0 py-0 pb-20 sm:space-y-1.5 sm:px-2 sm:py-1.5 lg:px-2.5 lg:pb-6">
+        {view === "player" && selectedPlayerId ? (
+          <PlayerProfilePage
+            playerId={selectedPlayerId}
+            onBack={() =>
+              window.history.length > 1 ? window.history.back() : selectMatch(selectedMatchId, activeTab)
+            }
+            onOpenPlayer={openPlayer}
+            onOpenMatch={(id, tab) => selectMatch(id, tab ?? "report")}
+            onOpenNews={(articleId) => openNews(articleId)}
+          />
+        ) : view === "home" ? (
           <LandingPage
             liveMatch={match}
             allMatches={allMatches}
@@ -1354,108 +1589,222 @@ export default function App() {
           <>
         {/* Combined Match Hero Scoreboard + Tab Bar Card */}
         <section className="editorial-card overflow-hidden" aria-live="polite">
-          <div className="px-5 py-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <span
-                className={`inline-flex items-center gap-1 rounded-none px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white ${
-                  isArchiveView
-                    ? "bg-[#15803D] dark:bg-[#10B981] dark:text-[#0D1117]"
-                    : activeMatch?.status === "paused"
-                      ? "bg-[#92400E]"
-                      : activeMatch?.status === "innings_break"
-                        ? "bg-[#1D4ED8]"
-                        : activeMatch?.status === "abandoned" || activeMatch?.status === "cancelled"
-                          ? "bg-[#475569]"
-                          : wsStatus === "offline"
-                            ? "bg-[#64748B]"
-                            : wsStatus === "reconnecting"
-                              ? "bg-[#F59E0B] text-slate-950"
-                              : "bg-[#DC2626] dark:bg-[#EF4444]"
-                }`}
-              >
-                {isArchiveView
-                  ? "RESULT"
-                  : activeMatch?.status === "paused"
-                    ? "Match temporarily paused"
-                    : activeMatch?.status === "innings_break"
-                      ? "INNINGS BREAK"
-                      : activeMatch?.status === "abandoned"
-                        ? "ABANDONED"
-                        : activeMatch?.status === "cancelled"
-                          ? "CANCELLED"
-                          : wsStatus === "live"
-                            ? "LIVE"
-                            : wsStatus.toUpperCase()}
-              </span>
-              <span className="text-[13px] font-semibold text-slate-800 dark:text-slate-200">
-                {activeMatch?.title ??
-                  (isArchiveView ? selectedMatchId : "International T20 — Live")}
-              </span>
-              {activeMatch?.venue && (
-                <span className="hidden text-[11.5px] text-slate-500 dark:text-slate-400 xl:inline">
-                  · {activeMatch.venue}
-                </span>
-              )}
-              {!isArchiveView && caughtUpCount > 0 && (
-                <span className="rounded bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-800">
-                  +{caughtUpCount} caught up
-                </span>
-              )}
-              {isArchiveView && (
-                <button
-                  type="button"
-                  onClick={() => selectMatch(MATCH_ID)}
-                  className="inline-flex items-center gap-1 border border-[#CBD5E1] bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#111827] transition hover:border-[#DC2626] hover:text-[#DC2626] dark:border-[#30363D] dark:bg-[#21262D] dark:text-[#F8FAFC] dark:hover:border-[#EF4444] dark:hover:text-[#EF4444]"
+          <div className="px-3.5 py-3 sm:px-5 sm:py-4">
+            {/* Top row: status badge + title/venue (desktop/tablet) */}
+            <div className="hidden flex-wrap items-center justify-between gap-2 sm:flex">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`inline-flex items-center gap-1 rounded-[4px] px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white ${
+                    isArchiveView
+                      ? "bg-[#15803D] dark:bg-[#10B981] dark:text-[#0D1117]"
+                      : activeMatch?.status === "paused"
+                        ? "bg-[#92400E]"
+                        : activeMatch?.status === "innings_break"
+                          ? "bg-[#1D4ED8]"
+                          : activeMatch?.status === "abandoned" || activeMatch?.status === "cancelled"
+                            ? "bg-[#475569]"
+                            : wsStatus === "offline"
+                              ? "bg-[#64748B]"
+                              : wsStatus === "reconnecting"
+                                ? "bg-[#F59E0B] text-slate-950"
+                                : "bg-[#DC2626] dark:bg-[#EF4444]"
+                  }`}
                 >
-                  <ArrowLeft className="h-3 w-3" aria-hidden="true" />
-                  <span>Back to Live</span>
-                </button>
+                  {isArchiveView
+                    ? "RESULT"
+                    : activeMatch?.status === "paused"
+                      ? "Match temporarily paused"
+                      : activeMatch?.status === "innings_break"
+                        ? "INNINGS BREAK"
+                        : activeMatch?.status === "abandoned"
+                          ? "ABANDONED"
+                          : activeMatch?.status === "cancelled"
+                            ? "CANCELLED"
+                            : wsStatus === "live"
+                              ? "LIVE"
+                              : wsStatus.toUpperCase()}
+                </span>
+                <span className="hidden text-[13px] font-semibold text-slate-800 dark:text-slate-200 sm:inline">
+                  {activeMatch?.title ??
+                    (isArchiveView ? selectedMatchId : "International T20 — Live")}
+                </span>
+                {activeMatch?.venue && (
+                  <span className="hidden text-[11.5px] text-slate-500 dark:text-slate-400 xl:inline">
+                    · {activeMatch.venue}
+                  </span>
+                )}
+                {!isArchiveView && caughtUpCount > 0 && (
+                  <span className="rounded bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-800">
+                    +{caughtUpCount} caught up
+                  </span>
+                )}
+              </div>
+
+              {!isArchiveView && user?.role === "admin" && (
+                <div className="flex items-center gap-1.5">
+                  <Zap className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+                  <span className="text-[10px] font-bold uppercase text-amber-700">Sim:</span>
+                  {[
+                    { label: "Ball", payload: {} },
+                    { label: "4", payload: { runsOffBat: 4, extraType: "none" } },
+                    { label: "6", payload: { runsOffBat: 6, extraType: "none" } },
+                    {
+                      label: "W",
+                      payload: {
+                        runsOffBat: 0,
+                        extraType: "none",
+                        isWicket: true,
+                        wicketType: "bowled",
+                      },
+                    },
+                  ].map((btn) => (
+                    <button
+                      key={btn.label}
+                      type="button"
+                      onClick={() => void triggerAdminSim(btn.payload)}
+                      className="rounded-sm border border-slate-300 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-800 transition hover:bg-slate-200"
+                    >
+                      {btn.label}
+                    </button>
+                  ))}
+                </div>
               )}
             </div>
 
-            {!isArchiveView && user?.role === "admin" && (
-              <div className="flex items-center gap-1.5">
-                <Zap className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
-                <span className="text-[10px] font-bold uppercase text-amber-700">Sim:</span>
-                {[
-                  { label: "Ball", payload: {} },
-                  { label: "4", payload: { runsOffBat: 4, extraType: "none" } },
-                  { label: "6", payload: { runsOffBat: 6, extraType: "none" } },
-                  {
-                    label: "W",
-                    payload: {
-                      runsOffBat: 0,
-                      extraType: "none",
-                      isWicket: true,
-                      wicketType: "bowled",
-                    },
-                  },
-                ].map((btn) => (
-                  <button
-                    key={btn.label}
-                    type="button"
-                    onClick={() => void triggerAdminSim(btn.payload)}
-                    className="rounded-sm border border-slate-300 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-800 transition hover:bg-slate-200"
-                  >
-                    {btn.label}
-                  </button>
-                ))}
+            {/* Full-width minimal mobile scoreboard (no flags) */}
+            <div className="w-full sm:hidden">
+              {/* Top row: Team vs Team on left, venue truncated on right */}
+              <div className="flex items-baseline justify-between gap-3">
+                <p className="shrink-0 text-[12.5px] font-extrabold tracking-tight text-[#111827] dark:text-[#F8FAFC]">
+                  {teamA} <span className="font-medium text-[#64748B] dark:text-[#94A3B8]">vs</span> {teamB}
+                </p>
+                {activeMatch?.venue && (
+                  <p className="truncate text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+                    {activeMatch.venue}
+                  </p>
+                )}
               </div>
-            )}
-          </div>
 
-          <div className="mt-3.5 grid gap-4 lg:grid-cols-[1fr_180px_auto] lg:items-center lg:gap-4">
+              {/* Scores row spanning full width */}
+              {teamBScore || isArchiveView ? (
+                <div className="mt-2.5 flex items-end justify-between gap-4 tabular-nums">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold uppercase tracking-wide text-[#64748B] dark:text-[#94A3B8]">
+                      {teamA}
+                    </p>
+                    <p className="mt-0.5 flex items-baseline gap-1.5">
+                      <span className="text-[22px] font-extrabold leading-none text-[#475569] dark:text-[#CBD5E1]">
+                        {teamAScore}
+                      </span>
+                      <span className="text-[12px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+                        {teamAOvers}
+                      </span>
+                    </p>
+                  </div>
+
+                  <div className="min-w-0 text-right">
+                    <p className="text-[11px] font-bold uppercase tracking-wide text-[#111827] dark:text-[#F8FAFC]">
+                      {teamB}
+                    </p>
+                    <p className="mt-0.5 flex items-baseline justify-end gap-1.5">
+                      <span className="text-[26px] font-black leading-none tracking-tight text-[#111827] dark:text-white">
+                        {teamBScore || "—"}
+                      </span>
+                      <span className="text-[12px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+                        {teamBScore ? teamBOvers : ""}
+                      </span>
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div className="mt-2 flex items-end justify-between gap-4 tabular-nums">
+                  <div className="min-w-0">
+                    <p className="text-[11.5px] font-bold uppercase tracking-wide text-[#111827] dark:text-[#F8FAFC]">
+                      {teamA}
+                    </p>
+                    <p className="mt-0.5 flex items-baseline gap-2">
+                      <span className="text-[28px] font-black leading-none tracking-tight text-[#111827] dark:text-white">
+                        {teamAScore}
+                      </span>
+                      <span className="text-[13px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+                        {teamAOvers}
+                      </span>
+                    </p>
+                  </div>
+
+                  {!isArchiveView && activeMatch?.status !== "completed" && (
+                    <div className="shrink-0 text-right">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+                        CRR
+                      </p>
+                      <p className="text-[18px] font-black leading-tight text-[#111827] dark:text-white">
+                        {activeCrr.toFixed(2)}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Bottom full-width status / toss / result + CRR/REQ bar */}
+              <div className="mt-2 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  {isArchiveView ? (
+                    <p className="truncate text-[12px] font-semibold text-[#15803D] dark:text-[#10B981]">
+                      {activeMatch?.result ?? "Match Complete"}
+                    </p>
+                  ) : activeMatch?.status === "paused" ? (
+                    <p className="truncate text-[12px] font-semibold text-[#92400E] dark:text-[#F59E0B]">
+                      Match temporarily paused
+                    </p>
+                  ) : runsNeeded !== null && ballsLeft !== null ? (
+                    <p className="truncate text-[12px] font-semibold text-[#DC2626] dark:text-[#EF4444]">
+                      {teamB} need {runsNeeded} in {ballsLeft}b
+                    </p>
+                  ) : activeMatch?.toss?.summary ? (
+                    <p className="truncate text-[12px] font-medium text-[#475569] dark:text-[#94A3B8]">
+                      {activeMatch.toss.summary}
+                    </p>
+                  ) : null}
+                </div>
+
+                {!isArchiveView &&
+                  activeMatch?.status !== "completed" &&
+                  requiredRate !== null && (
+                    <p className="shrink-0 text-[11px] font-medium tabular-nums text-[#64748B] dark:text-[#94A3B8]">
+                      CRR{" "}
+                      <strong className="font-bold text-[#111827] dark:text-[#F8FAFC]">
+                        {activeCrr.toFixed(2)}
+                      </strong>
+                      <span className="mx-1.5 text-[#CBD5E1] dark:text-[#475569]">|</span>
+                      REQ{" "}
+                      <strong className="font-bold text-[#111827] dark:text-[#F8FAFC]">
+                        {requiredRate.toFixed(2)}
+                      </strong>
+                    </p>
+                  )}
+              </div>
+            </div>
+
+            {/* Desktop horizontal scoreboard layout (preserved untouched) */}
+            <div
+              className={`mt-3.5 hidden gap-4 sm:grid lg:items-center lg:gap-4 ${
+                isArchiveView || activeMatch?.status === "completed"
+                  ? "lg:grid-cols-[1fr_auto]"
+                  : "lg:grid-cols-[1fr_180px_auto]"
+              }`}
+            >
             {/* Teams & Scores (fixed alignment) */}
-            <div className="flex min-w-0 flex-wrap items-center gap-5 sm:gap-7">
-              <div className="flex items-center gap-3">
-                <TeamFlag team={teamA} size={42} />
-                <div className="flex items-baseline gap-2.5">
-                  <span className="text-sm font-bold text-slate-600 dark:text-slate-400">{teamA}</span>
-                  <span className="min-w-[82px] text-[30px] font-black leading-none tracking-tight tabular-nums text-slate-900 dark:text-white sm:text-[34px]">
+            <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-7">
+              <div className="flex items-center gap-2 sm:gap-3">
+                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center sm:h-[42px] sm:w-[42px] [&>svg]:h-full [&>svg]:w-full">
+                  <TeamFlag team={teamA} size={42} />
+                </span>
+                <div className="flex items-baseline gap-1.5 sm:gap-2.5">
+                  <span className="w-8 text-[11.5px] font-bold text-slate-600 dark:text-slate-400 sm:w-auto sm:text-sm">{teamA}</span>
+                  <span className="min-w-[60px] text-[22px] font-black leading-none tracking-tight tabular-nums text-slate-900 dark:text-white sm:min-w-[82px] sm:text-[34px]">
                     {teamAScore}
                   </span>
-                  <span className="w-[56px] text-sm font-medium tabular-nums text-slate-500 dark:text-slate-400">
+                  <span className="text-[11.5px] font-medium tabular-nums text-slate-500 dark:text-slate-400 sm:w-[56px] sm:text-sm">
                     {teamAOvers}
                   </span>
                 </div>
@@ -1463,21 +1812,23 @@ export default function App() {
 
               <div className="hidden h-9 w-px bg-slate-200 dark:bg-slate-700 sm:block" />
 
-              <div className="flex items-center gap-3">
-                <TeamFlag team={teamB} size={42} />
-                <div className="flex items-baseline gap-2.5">
-                  <span className="text-sm font-bold text-slate-600 dark:text-slate-400">{teamB}</span>
+              <div className="flex items-center gap-2 sm:gap-3">
+                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center sm:h-[42px] sm:w-[42px] [&>svg]:h-full [&>svg]:w-full">
+                  <TeamFlag team={teamB} size={42} />
+                </span>
+                <div className="flex items-baseline gap-1.5 sm:gap-2.5">
+                  <span className="w-8 text-[11.5px] font-bold text-slate-600 dark:text-slate-400 sm:w-auto sm:text-sm">{teamB}</span>
                   {teamBScore ? (
                     <>
-                      <span className="min-w-[82px] text-[30px] font-black leading-none tracking-tight tabular-nums text-slate-900 dark:text-white sm:text-[34px]">
+                      <span className="min-w-[60px] text-[22px] font-black leading-none tracking-tight tabular-nums text-slate-900 dark:text-white sm:min-w-[82px] sm:text-[34px]">
                         {teamBScore}
                       </span>
-                      <span className="w-[74px] text-sm font-medium tabular-nums text-slate-500 dark:text-slate-400">
+                      <span className="text-[11.5px] font-medium tabular-nums text-slate-500 dark:text-slate-400 sm:w-[74px] sm:text-sm">
                         {teamBOvers}
                       </span>
                     </>
                   ) : (
-                    <span className="min-w-[156px] text-sm font-medium text-slate-400 dark:text-slate-500">
+                    <span className="text-xs font-medium text-slate-400 dark:text-slate-500 sm:min-w-[156px] sm:text-sm">
                       Yet to bat
                     </span>
                   )}
@@ -1486,16 +1837,16 @@ export default function App() {
             </div>
 
             {/* Middle: Fixed-size Current Ball Result (live) or Final Result (archive) */}
-            <div className="flex min-h-11 w-full items-center justify-start border-t border-[#E2E8F0] pt-2.5 dark:border-[#30363D] lg:w-[180px] lg:justify-center lg:border-x lg:border-t-0 lg:px-2 lg:pt-0">
+            <div className="flex w-full items-center justify-start border-t border-[#E2E8F0] pt-2 dark:border-[#30363D] sm:min-h-11 sm:pt-2.5 lg:w-[180px] lg:justify-center lg:border-x lg:border-t-0 lg:px-2 lg:pt-0">
               {isArchiveView ? (
-                <span className="text-center text-sm font-black leading-tight text-[#15803D] dark:text-[#10B981]">
+                <span className="text-center text-[12.5px] font-black leading-tight text-[#15803D] dark:text-[#10B981] sm:text-sm">
                   {activeMatch?.result ?? "Match Complete"}
                 </span>
               ) : (
                 latestBall && (
                   <span
                     key={latestBall.seq}
-                    className={`animate-event-pop whitespace-nowrap text-2xl font-black uppercase tracking-tight sm:text-[26px] ${
+                    className={`animate-event-pop whitespace-nowrap text-lg font-black uppercase tracking-tight sm:text-[26px] ${
                       latestBall.isWicket
                         ? "text-[#B91C1C] dark:text-[#EF4444]"
                         : latestBall.runsOffBat === 6
@@ -1529,70 +1880,48 @@ export default function App() {
               )}
             </div>
 
-            {/* Right Metrics (AUS NEED / FINAL / CRR / RRR) */}
-            <div className="flex shrink-0 items-center gap-6 border-t border-[#E2E8F0] pt-3 dark:border-[#30363D] lg:border-t-0 lg:pl-3 lg:pt-0">
-              {isArchiveView ? (
-                <div>
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    MATCH REPORT
-                  </p>
-                  <p className="text-xl font-black leading-tight tabular-nums text-slate-900 dark:text-white">
-                    {oversLimit} ov final
-                  </p>
-                  <p className="text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
-                    {activeBalls.length} balls recorded
-                  </p>
-                </div>
-              ) : runsNeeded !== null && ballsLeft !== null ? (
-                <div>
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    {teamB} NEED
-                  </p>
-                  <p className="text-xl font-black leading-tight tabular-nums text-slate-900 dark:text-white">
-                    {runsNeeded} runs
-                  </p>
-                  <p className="text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
-                    from {ballsLeft} balls
-                    {requiredRate !== null ? ` (RR ${requiredRate.toFixed(2)})` : ""}
-                  </p>
-                </div>
-              ) : (
-                <div>
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    INNINGS {currentInnings}
-                  </p>
-                  <p className="text-xl font-black leading-tight tabular-nums text-slate-900 dark:text-white">
-                    {oversLimit} ov match
-                  </p>
-                  <p className="text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
-                    {inn1 ? `${inn1.fours} fours · ${inn1.sixes} sixes` : "Live ball stream"}
-                  </p>
-                </div>
-              )}
-
-              <div className="h-9 w-px bg-slate-200 dark:bg-slate-700" />
-
-              <div>
-                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">CRR</p>
-                <p className="text-base font-black tabular-nums text-slate-900 dark:text-white">
-                  {activeCrr.toFixed(2)}
-                </p>
-              </div>
-
-              {requiredRate !== null && (
-                <>
-                  <div className="h-9 w-px bg-slate-200 dark:bg-slate-700" />
+            {/* Right Metrics (hidden when match is completed) */}
+            {!isArchiveView && activeMatch?.status !== "completed" && (
+              <div className="flex shrink-0 items-center gap-4 border-t border-[#E2E8F0] pt-2 dark:border-[#30363D] sm:gap-6 sm:pt-3 lg:border-t-0 lg:pl-3 lg:pt-0">
+                {runsNeeded !== null && ballsLeft !== null ? (
+                  <>
+                    <div>
+                      <p className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 sm:text-[10px]">
+                        {teamB} NEED
+                      </p>
+                      <p className="text-[15px] font-black leading-tight tabular-nums text-slate-900 dark:text-white sm:text-xl">
+                        {runsNeeded} runs
+                      </p>
+                      <p className="text-[10.5px] tabular-nums text-slate-500 dark:text-slate-400 sm:text-[11px]">
+                        from {ballsLeft} balls
+                      </p>
+                    </div>
+                    {requiredRate !== null && (
+                      <>
+                        <div className="h-7 w-px bg-slate-200 dark:bg-slate-700 sm:h-9" />
+                        <div>
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            RRR
+                          </p>
+                          <p className="text-base font-black tabular-nums text-slate-900 dark:text-white">
+                            {requiredRate.toFixed(2)}
+                          </p>
+                        </div>
+                      </>
+                    )}
+                  </>
+                ) : (
                   <div>
                     <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      RRR
+                      CRR
                     </p>
-                    <p className="text-base font-black tabular-nums text-slate-900 dark:text-white">
-                      {requiredRate.toFixed(2)}
+                    <p className="text-xl font-black leading-tight tabular-nums text-slate-900 dark:text-white">
+                      {activeCrr.toFixed(2)}
                     </p>
                   </div>
-                </>
-              )}
-            </div>
+                )}
+              </div>
+            )}
           </div>
           </div>
 
@@ -1632,7 +1961,12 @@ export default function App() {
             className="editorial-card flex items-center gap-2 border-l-[3px] border-[#F59E0B] px-4 py-2 text-xs font-medium text-[#92400E] dark:text-[#FCD34D]"
           >
             <WifiOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>You are offline — showing the last saved scorecard.</span>
+            <span>
+              You are offline — showing the last saved scorecard
+              {offlineSavedAt
+                ? ` (${new Date(offlineSavedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}).`
+                : "."}
+            </span>
           </div>
         )}
 
@@ -1661,6 +1995,12 @@ export default function App() {
                   selectedMatchId={selectedMatchId}
                   onSelectMatch={selectMatch}
                 />
+              ) : activeTab === "scorecard" ? (
+                <ScorecardTab
+                  stats={activeStats}
+                  balls={activeBalls}
+                  loading={activeLoading}
+                />
               ) : activeTab === "report" ? (
                 <PostMatchSummary
                   report={isArchiveView ? archiveReport : (latestCompleted?.report ?? null)}
@@ -1673,7 +2013,7 @@ export default function App() {
               ) : activeTab === "overs" ? (
                 <OversTab balls={activeBalls} stats={activeStats} />
               ) : activeTab === "graphs" ? (
-                <GraphsTab stats={activeStats} />
+                <GraphsTab stats={activeStats} balls={activeBalls} />
               ) : activeTab === "summary" ? (
                 <SummaryTab
                   stats={activeStats}
@@ -1697,6 +2037,7 @@ export default function App() {
                     predictions={predictions}
                     leaderboard={leaderboard}
                     lastScored={lastScored}
+                    refreshTick={dynamicPredTick}
                     onPredicted={(pred) => setPredictions((prev) => [pred, ...prev])}
                     onRequireAuth={() => setAuthModalOpen(true)}
                   />
@@ -1736,10 +2077,16 @@ export default function App() {
                 />
               ) : null;
 
-            const matchFinalBanner =
-              !isArchiveView &&
-              latestCompleted &&
-              dismissedCompletedLoop !== latestCompleted.loopCount ? (
+            const isCompletedView = isArchiveView || activeMatch?.status === "completed";
+            const matchFinalBanner = isCompletedView ? (
+              <PostMatchSummary
+                report={isArchiveView ? archiveReport : (latestCompleted?.report ?? null)}
+                loading={activeLoading}
+                error={isArchiveView ? archiveError : null}
+                isLiveMatch={!isArchiveView}
+                hideMatchResult
+              />
+            ) : latestCompleted && dismissedCompletedLoop !== latestCompleted.loopCount ? (
                 <div className="editorial-card flex flex-wrap items-center justify-between gap-2 border-l-[3px] border-[#15803D] px-4 py-2.5 text-xs dark:border-[#10B981]">
                   <div className="min-w-0">
                     <span className="font-bold uppercase tracking-wide text-[#15803D] dark:text-[#10B981]">
@@ -1787,7 +2134,7 @@ export default function App() {
                     balls={activeBalls}
                     stats={activeStats}
                     loading={activeLoading}
-                    isArchive={isArchiveView}
+                    isArchive={isCompletedView}
                     beforeCommentary={matchFinalBanner}
                     rightContent={tabPanel ?? undefined}
                   />
@@ -1799,7 +2146,7 @@ export default function App() {
                       balls={activeBalls}
                       stats={activeStats}
                       loading={activeLoading}
-                      isArchive={isArchiveView}
+                      isArchive={isCompletedView}
                       beforeCommentary={matchFinalBanner}
                     />
                   ) : (
@@ -1813,6 +2160,90 @@ export default function App() {
           </>
         )}
       </main>
+      </PlayerNavProvider>
+
+      {/* Mobile / Tablet Fixed Bottom Navigation Bar */}
+      <nav
+        aria-label="Bottom navigation"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-[#D5DAE0] bg-white pb-[env(safe-area-inset-bottom)] dark:border-[#30363D] dark:bg-[#161B22] lg:hidden"
+      >
+        <div className="grid h-14 grid-cols-5 items-stretch">
+          {[
+            {
+              id: "home",
+              label: "Home",
+              icon: Home,
+              active: view === "home",
+              onClick: goHome,
+            },
+            {
+              id: "matches",
+              label: "Matches",
+              icon: Radio,
+              active: view === "match",
+              onClick: () => selectMatch(MATCH_ID, "live"),
+            },
+            {
+              id: "rankings",
+              label: "Rankings",
+              icon: Trophy,
+              active: view === "rankings",
+              onClick: openRankings,
+            },
+            {
+              id: "archives",
+              label: "Archives",
+              icon: Archive,
+              active: view === "archives",
+              onClick: openArchives,
+            },
+            {
+              id: "news",
+              label: "News",
+              icon: Newspaper,
+              active: view === "news",
+              onClick: () => openNews(null),
+            },
+          ].map(({ id, label, icon: Icon, active, onClick }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={onClick}
+              aria-current={active ? "page" : undefined}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-semibold transition ${
+                active
+                  ? "text-[#DC2626] dark:text-[#EF4444]"
+                  : "text-[#64748B] hover:text-[#111827] dark:text-[#94A3B8] dark:hover:text-[#F8FAFC]"
+              }`}
+            >
+              <Icon className="h-[19px] w-[19px]" strokeWidth={active ? 2.4 : 1.9} aria-hidden="true" />
+              <span className="leading-none">{label}</span>
+            </button>
+          ))}
+        </div>
+      </nav>
+
+      {wicketToast && (
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="fixed bottom-16 right-3 z-50 flex max-w-xs items-start gap-2.5 border-l-4 border-[#DC2626] bg-[#111827] px-3.5 py-2.5 text-white shadow-lg dark:border-[#EF4444] dark:bg-[#161B22] lg:bottom-4"
+        >
+          <Bell className="mt-0.5 h-4 w-4 shrink-0 text-[#EF4444]" aria-hidden="true" />
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-extrabold leading-tight">{wicketToast.title}</p>
+            <p className="mt-0.5 text-[11px] text-slate-300">{wicketToast.body}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setWicketToast(null)}
+            aria-label="Dismiss wicket alert"
+            className="text-slate-400 hover:text-white"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       <AuthModal
         open={authModalOpen}

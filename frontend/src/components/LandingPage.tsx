@@ -10,7 +10,8 @@ import type {
   PostMatchReport,
   UpcomingFixture,
 } from "../types";
-import { PlayerAvatar, TeamFlag } from "./TeamAssets";
+import { NewsCard } from "./NewsCard";
+import { TeamFlag } from "./TeamAssets";
 
 function formatRelativeTime(iso?: string | null): string {
   if (!iso) return "Just now";
@@ -309,10 +310,10 @@ export function LandingPage({
         )}
       </div>
 
-      {/* Row 2: 3-Column Editorial Grid (Latest News | Match Spotlight | Results & Leaders) */}
-      <div className="grid gap-3 lg:grid-cols-[270px_1fr_320px] lg:items-start">
-        {/* LEFT: Latest News (persistent chronological feed — newest on top, never lost) */}
-        <section className="editorial-card overflow-hidden">
+      {/* Row 2: 3-Column Editorial Grid (Latest News desktop only | Match Spotlight | Results & Leaders) */}
+      <div className="grid gap-2 lg:grid-cols-[270px_1fr_320px] lg:items-start lg:gap-3">
+        {/* LEFT: Latest News text feed (hidden on mobile — mobile uses only image news cards) */}
+        <section className="editorial-card hidden overflow-hidden lg:block">
           <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-3 dark:border-[#30363D]">
             <h2 className="text-[12.5px] font-extrabold uppercase tracking-wider text-[#DC2626] dark:text-[#EF4444]">
               Latest News
@@ -331,7 +332,7 @@ export function LandingPage({
               Match stories will appear as play gets underway.
             </p>
           ) : (
-            <ul className="max-h-[580px] divide-y divide-[#E2E8F0] overflow-y-auto dark:divide-[#30363D]">
+            <ul className="divide-y divide-[#E2E8F0] dark:divide-[#30363D]">
               {newsItems.map((item) => (
                 <li key={item.id}>
                   <button
@@ -547,18 +548,18 @@ export function LandingPage({
           )}
         </section>
 
-        {/* Rich Editorial Story Cards (image banner on top, headline + summary below) */}
-        <div className="space-y-3">
-          <div className="flex items-center justify-between px-1">
-            <h2 className="text-[12px] font-extrabold uppercase tracking-wider text-[#DC2626] dark:text-[#EF4444]">
-              Top Headlines & Milestones
+        {/* Horizontal Editorial News Cards (clean thumbnail + kicker + headline + bookmark) */}
+        <div className="space-y-2.5 px-2 sm:px-0">
+          <div className="flex items-center justify-between px-0.5 pt-1">
+            <h2 className="text-[11.5px] font-extrabold uppercase tracking-wider text-[#DC2626] dark:text-[#EF4444]">
+              Top Stories
             </h2>
             <button
               type="button"
               onClick={() => onOpenNews?.()}
               className="text-[10.5px] font-bold uppercase tracking-wide text-[#64748B] hover:text-[#DC2626] dark:text-[#94A3B8] dark:hover:text-[#EF4444]"
             >
-              View all →
+              All news →
             </button>
           </div>
 
@@ -568,160 +569,14 @@ export function LandingPage({
               hauls, or matches finish.
             </div>
           ) : (
-            featuredArticles.slice(0, 10).map((article) => {
-              const statHighlight = (() => {
-                const s = article.stats ?? {};
-                if (typeof s.runs === "number" && typeof s.balls === "number") {
-                  return { main: `${s.runs}`, sub: `${s.balls} balls` };
-                }
-                if (typeof s.wickets === "number" && typeof s.runsConceded === "number") {
-                  return { main: `${s.wickets}/${s.runsConceded}`, sub: `${s.overs ?? ""} ov`.trim() };
-                }
-                if (typeof s.runs === "number" && typeof s.wickets === "number") {
-                  return { main: `${s.runs}/${s.wickets}`, sub: s.overs ? `${s.overs} ov` : "Team score" };
-                }
-                if (typeof s.value === "string" && s.value.length <= 16) {
-                  return { main: s.value, sub: "Sim record" };
-                }
-                if (typeof s.partnershipRuns === "number") {
-                  return { main: `${s.partnershipRuns}`, sub: "Partnership" };
-                }
-                if (typeof s.impactScore === "number") {
-                  return { main: s.impactScore.toFixed(1), sub: "Impact pts" };
-                }
-                return {
-                  main: article.category === "report" ? "FINAL" : article.teamCode ?? "LIVE",
-                  sub: article.matchCycleId ?? `Match #${article.loopCount}`,
-                };
-              })();
-
-              const kicker =
-                article.category === "record"
-                  ? "Simulation Record"
-                  : article.category === "report"
-                    ? "Match Report"
-                    : article.category === "batting"
-                      ? "Batting Milestone"
-                      : article.category === "bowling"
-                        ? "Bowling Milestone"
-                        : "Team Milestone";
-
-              return (
-                <article key={article.id} className="editorial-card overflow-hidden">
-                  <button
-                    type="button"
-                    onClick={() => onOpenNews?.(article.id)}
-                    className="group block w-full text-left"
-                  >
-                    {/* Top Visual Banner */}
-                    <div className="relative flex h-[172px] w-full items-end justify-between overflow-hidden bg-[#111827] px-5 py-4 text-white dark:bg-[#0D1117]">
-                      <svg
-                        viewBox="0 0 640 180"
-                        preserveAspectRatio="xMidYMid slice"
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-0 h-full w-full"
-                      >
-                        <rect width="640" height="180" fill="#111827" />
-                        <path d="M0 132 Q320 82 640 132 L640 180 L0 180 Z" fill="#1A2232" />
-                        <path d="M0 156 Q320 124 640 156 L640 180 L0 180 Z" fill="#1E293B" />
-                        <rect
-                          x="0"
-                          y="0"
-                          width="5"
-                          height="180"
-                          fill={
-                            article.category === "record" || article.priority >= 4
-                              ? "#DC2626"
-                              : article.category === "report"
-                                ? "#10B981"
-                                : "#475569"
-                          }
-                        />
-                      </svg>
-
-                      {/* Kicker top-left */}
-                      <span
-                        className={`absolute left-5 top-4 z-10 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white ${
-                          article.category === "record" || article.priority >= 4
-                            ? "bg-[#DC2626]"
-                            : article.category === "report"
-                              ? "bg-[#15803D]"
-                              : "bg-white/15"
-                        }`}
-                      >
-                        {kicker}
-                      </span>
-
-                      {/* Left: Player portrait or Team flags */}
-                      <div className="relative z-10 flex items-end gap-3">
-                        {article.playerName && article.teamCode ? (
-                          <div className="flex items-end gap-3">
-                            <PlayerAvatar
-                              team={article.teamCode}
-                              name={article.playerName}
-                              size={78}
-                              shape="square"
-                            />
-                            <div className="pb-1">
-                              <p className="text-base font-black leading-tight text-white">
-                                {article.playerName}
-                              </p>
-                              <div className="mt-1 flex items-center gap-1.5 text-[11px] font-semibold text-slate-300">
-                                <TeamFlag team={article.teamCode} size={16} />
-                                <span>{article.teamCode}</span>
-                                {article.opponentCode && (
-                                  <>
-                                    <span className="text-slate-500">vs</span>
-                                    <TeamFlag team={article.opponentCode} size={16} />
-                                    <span>{article.opponentCode}</span>
-                                  </>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="flex items-center gap-3 pb-1">
-                            {article.teamCode && <TeamFlag team={article.teamCode} size={46} />}
-                            {article.opponentCode && (
-                              <>
-                                <span className="text-xs font-bold uppercase text-slate-400">
-                                  vs
-                                </span>
-                                <TeamFlag team={article.opponentCode} size={46} />
-                              </>
-                            )}
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Right: Big verified figure callout */}
-                      <div className="relative z-10 text-right tabular-nums">
-                        <p className="text-3xl font-black leading-none tracking-tight text-white sm:text-4xl">
-                          {statHighlight.main}
-                        </p>
-                        <p className="mt-1 text-[11px] font-semibold uppercase tracking-wide text-slate-300">
-                          {statHighlight.sub}
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Content Below Image */}
-                    <div className="px-5 py-4 transition group-hover:bg-[#EBEDF0]/60 dark:group-hover:bg-[#21262D]/50">
-                      <h3 className="text-[18px] font-black leading-snug tracking-tight text-[#111827] group-hover:text-[#DC2626] dark:text-[#F8FAFC] dark:group-hover:text-[#EF4444]">
-                        {article.headline}
-                      </h3>
-                      <p className="mt-1.5 line-clamp-2 text-[13px] leading-relaxed text-[#475569] dark:text-[#CBD5E1]">
-                        {article.summary}
-                      </p>
-                      <p className="mt-2.5 text-[11px] font-semibold text-[#64748B] dark:text-[#94A3B8]">
-                        {formatRelativeTime(article.publishedAt)} ·{" "}
-                        <span className="text-[#1D4ED8] dark:text-[#60A5FA]">Read full story</span>
-                      </p>
-                    </div>
-                  </button>
-                </article>
-              );
-            })
+            featuredArticles.slice(0, 10).map((article) => (
+              <NewsCard
+                key={article.id}
+                article={article}
+                timeLabel={formatRelativeTime(article.publishedAt)}
+                onOpen={(id) => onOpenNews?.(id)}
+              />
+            ))
           )}
         </div>
         </div>

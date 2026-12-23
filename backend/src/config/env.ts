@@ -16,9 +16,9 @@ export const env = {
   adminName: process.env.ADMIN_NAME ?? "Krikbuzz Admin",
   aiProvider: process.env.AI_PROVIDER ?? "gemini",
   geminiApiKey: process.env.GEMINI_API_KEY ?? "",
-  geminiModel: process.env.GEMINI_MODEL ?? "gemini-2.0-flash",
+  geminiModel: process.env.GEMINI_MODEL ?? "gemini-3.5-flash-lite",
   groqApiKey: process.env.GROQ_API_KEY ?? "",
-  groqModel: process.env.GROQ_MODEL ?? "llama-3.1-8b-instant",
+  groqModel: process.env.GROQ_MODEL ?? "qwen/qwen3.8-27b",
   simulatorEnabled: process.env.SIMULATOR_ENABLED !== "false",
   simulatorIntervalMs: Number(process.env.SIMULATOR_INTERVAL_MS ?? 2500),
 } as const;

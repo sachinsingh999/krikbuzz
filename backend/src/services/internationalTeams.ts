@@ -1,7 +1,12 @@
+import playerImagesJson from "../data/playerImages.json";
+
+const PLAYER_IMAGES = playerImagesJson as Record<string, string>;
+
 export type TeamMembership = "full" | "associate";
 export type PlayerRole = "batter" | "bowler" | "allrounder" | "wicketkeeper";
 
 export interface TeamPlayer {
+  id?: string;
   name: string;
   role: PlayerRole;
   battingOrder: number;
@@ -10,6 +15,7 @@ export interface TeamPlayer {
   isCaptain?: boolean;
   isWicketkeeper?: boolean;
   canBowl: boolean;
+  imageUrl?: string | null;
 }
 
 export interface InternationalTeam {
@@ -534,8 +540,33 @@ export const INTERNATIONAL_TEAMS: InternationalTeam[] = [
   },
 ];
 
+export function buildPlayerId(teamCode: string, name: string): string {
+  const slug = name
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return `${teamCode.toLowerCase()}-${slug}`;
+}
+
+function ensureTeamPlayerIds(team: InternationalTeam): InternationalTeam {
+  const code = team.code.toUpperCase();
+  return {
+    ...team,
+    code,
+    players: team.players.map((pl) => {
+      const id = pl.id?.trim() || buildPlayerId(code, pl.name);
+      return {
+        ...pl,
+        id,
+        imageUrl: pl.imageUrl?.trim() || PLAYER_IMAGES[id] || null,
+      };
+    }),
+  };
+}
+
 const TEAM_MAP = new Map<string, InternationalTeam>(
-  INTERNATIONAL_TEAMS.map((t) => [t.code.toUpperCase(), t]),
+  INTERNATIONAL_TEAMS.map((t) => [t.code.toUpperCase(), ensureTeamPlayerIds(t)]),
 );
 
 const DEFAULT_TEAM_CODES = new Set<string>(INTERNATIONAL_TEAMS.map((t) => t.code.toUpperCase()));
@@ -554,13 +585,13 @@ export function hasTeamCode(code: string): boolean {
 
 export function upsertTeamOverride(team: InternationalTeam): InternationalTeam {
   const code = team.code.toUpperCase();
-  const normalized: InternationalTeam = {
+  const normalized: InternationalTeam = ensureTeamPlayerIds({
     ...team,
     id: team.id || code.toLowerCase(),
     code,
     enabled: team.enabled !== false,
     players: [...team.players].sort((a, b) => a.battingOrder - b.battingOrder),
-  };
+  });
   TEAM_MAP.set(code, normalized);
   return normalized;
 }

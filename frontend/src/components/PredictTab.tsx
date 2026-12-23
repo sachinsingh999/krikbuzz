@@ -1,7 +1,17 @@
-import { useEffect, useState } from "react";
-import { CheckCircle2, Lock, Target, Trophy } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { CheckCircle2, Flame, Lock, Target, Trophy } from "lucide-react";
 import { api, ApiError } from "../api/client";
-import type { LeaderboardEntry, PredictionBucket, PredictionRecord, User } from "../types";
+import type {
+  DynamicLeaderboardEntry,
+  DynamicPredictionDifficulty,
+  DynamicPredictionView,
+  LeaderboardEntry,
+  LeaderboardScope,
+  PredictionBucket,
+  PredictionRecord,
+  User,
+  UserPredictionStatsView,
+} from "../types";
 
 interface PredictTabProps {
   matchId: string;
@@ -13,6 +23,7 @@ interface PredictTabProps {
   predictions: PredictionRecord[];
   leaderboard?: LeaderboardEntry[];
   lastScored?: { over: number; innings: number; actualRuns: number; actualBucket: string } | null;
+  refreshTick?: number;
   onPredicted: (prediction: PredictionRecord) => void;
   onRequireAuth: () => void;
 }
@@ -21,6 +32,21 @@ const BUCKETS: Array<{ value: PredictionBucket; range: string; label: string }> 
   { value: "0-5", range: "0–5", label: "Tight over" },
   { value: "6-10", range: "6–10", label: "Steady over" },
   { value: "11+", range: "11+", label: "Big over" },
+];
+
+const DIFF_STYLE: Record<DynamicPredictionDifficulty, string> = {
+  easy: "text-[#15803D] dark:text-[#10B981]",
+  medium: "text-[#1D4ED8] dark:text-[#60A5FA]",
+  hard: "text-[#92400E] dark:text-[#F59E0B]",
+  expert: "text-[#DC2626] dark:text-[#EF4444]",
+};
+
+const SCOPES: Array<{ id: LeaderboardScope; label: string }> = [
+  { id: "match", label: "Match" },
+  { id: "daily", label: "Daily" },
+  { id: "weekly", label: "Weekly" },
+  { id: "monthly", label: "Monthly" },
+  { id: "global", label: "Global" },
 ];
 
 export function PredictTab({
@@ -33,39 +59,100 @@ export function PredictTab({
   predictions,
   leaderboard = [],
   lastScored = null,
+  refreshTick = 0,
   onPredicted,
   onRequireAuth,
 }: PredictTabProps) {
   const nextOver = Math.min(oversLimit, currentOver + 1);
-  const [selectedBucket, setSelectedBucket] = useState<PredictionBucket | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [dynActive, setDynActive] = useState<DynamicPredictionView[]>([]);
+  const [dynRecent, setDynRecent] = useState<DynamicPredictionView[]>([]);
+  const [dynStats, setDynStats] = useState<UserPredictionStatsView | null>(null);
+  const [dynMatchStatus, setDynMatchStatus] = useState<string>("live");
+  const [dynLoading, setDynLoading] = useState(true);
+  const [submittingId, setSubmittingId] = useState<string | null>(null);
+  const [dynMsg, setDynMsg] = useState<{ id: string; type: "ok" | "err"; text: string } | null>(null);
 
-  // Clear stale feedback once the match advances to a new over/innings.
+  const [scope, setScope] = useState<LeaderboardScope>("match");
+  const [scopeBoard, setScopeBoard] = useState<DynamicLeaderboardEntry[]>([]);
+
+  const [selectedBucket, setSelectedBucket] = useState<PredictionBucket | null>(null);
+  const [submittingClassic, setSubmittingClassic] = useState(false);
+  const [classicFeedback, setClassicFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
+  const loadDynamic = useCallback(async () => {
+    try {
+      const res = await api.getDynamicPredictions(matchId, token);
+      setDynActive(res.active);
+      setDynRecent(res.recentSettled);
+      setDynStats(res.stats);
+      setDynMatchStatus(res.matchStatus);
+    } catch {
+      // Keep existing view on transient network blips
+    } finally {
+      setDynLoading(false);
+    }
+  }, [matchId, token]);
+
+  const loadScopeLeaderboard = useCallback(async () => {
+    try {
+      const res = await api.getDynamicLeaderboards(matchId, scope);
+      setScopeBoard(res.leaderboard);
+    } catch {
+      setScopeBoard([]);
+    }
+  }, [matchId, scope]);
+
   useEffect(() => {
-    setFeedback(null);
+    void loadDynamic();
+  }, [loadDynamic, currentInnings, currentOver, refreshTick]);
+
+  useEffect(() => {
+    void loadScopeLeaderboard();
+  }, [loadScopeLeaderboard, refreshTick]);
+
+  useEffect(() => {
+    setClassicFeedback(null);
     setSelectedBucket(null);
   }, [currentInnings, nextOver]);
 
-  const alreadyPredicted = predictions.find(
-    (p) => p.innings === currentInnings && p.over === nextOver,
-  );
-  const noUpcomingOver = currentOver >= oversLimit;
+  const submitDynamic = async (pred: DynamicPredictionView, optionKey: string) => {
+    if (!user || !token) {
+      onRequireAuth();
+      return;
+    }
+    setSubmittingId(pred.id);
+    setDynMsg(null);
+    try {
+      const res = await api.submitDynamicPrediction(matchId, pred.id, optionKey, token);
+      setDynActive((prev) => prev.map((p) => (p.id === pred.id ? res.prediction : p)));
+      setDynMsg({
+        id: pred.id,
+        type: "ok",
+        text:
+          dynMatchStatus === "paused"
+            ? "Pick saved — will settle once match resumes."
+            : "Prediction locked on server.",
+      });
+    } catch (err) {
+      setDynMsg({
+        id: pred.id,
+        type: "err",
+        text: err instanceof ApiError ? err.message : "Could not submit prediction",
+      });
+      void loadDynamic();
+    } finally {
+      setSubmittingId(null);
+    }
+  };
 
-  const scoredPicks = predictions.filter((p) => p.pointsAwarded !== null);
-  const totalPoints = scoredPicks.reduce((sum, p) => sum + (p.pointsAwarded ?? 0), 0);
-  const exactHits = scoredPicks.filter((p) => p.pointsAwarded === 10).length;
-  const closeHits = scoredPicks.filter((p) => p.pointsAwarded === 3).length;
-  const myEntry = user ? leaderboard.find((e) => e.userId === user.id) : null;
-
-  const submit = async (bucket: PredictionBucket) => {
+  const submitClassic = async (bucket: PredictionBucket) => {
     if (!user || !token) {
       onRequireAuth();
       return;
     }
     setSelectedBucket(bucket);
-    setFeedback(null);
-    setSubmitting(true);
+    setClassicFeedback(null);
+    setSubmittingClassic(true);
     try {
       const res = await api.submitPrediction(
         matchId,
@@ -73,268 +160,375 @@ export function PredictTab({
         token,
       );
       onPredicted(res.prediction);
-      setFeedback({
+      setClassicFeedback({
         type: "ok",
         text: `Locked ${bucket} runs for Inn ${currentInnings}, Over ${nextOver}.`,
       });
     } catch (err) {
-      setFeedback({
+      setClassicFeedback({
         type: "err",
         text: err instanceof ApiError ? err.message : "Could not submit prediction",
       });
     } finally {
-      setSubmitting(false);
+      setSubmittingClassic(false);
     }
   };
 
+  const alreadyPredictedClassic = predictions.find(
+    (p) => p.innings === currentInnings && p.over === nextOver,
+  );
+  const noUpcomingOver = currentOver >= oversLimit;
+
   return (
-    <div className="space-y-2.5">
-      {/* 1. Predict Next Over Card */}
+    <div className="space-y-0 divide-y divide-[#D5DAE0] dark:divide-[#30363D] sm:space-y-1.5 sm:divide-y-0">
+      {dynMatchStatus === "paused" && (
+        <div
+          role="status"
+          className="editorial-card flex items-center gap-2 border-l-[3px] border-[#F59E0B] px-3.5 py-2 text-[11.5px] font-medium text-[#92400E] dark:text-[#FCD34D] sm:px-4"
+        >
+          <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>
+            Match is temporarily paused — your picks are saved and will lock &amp; settle automatically when play resumes.
+          </span>
+        </div>
+      )}
+
+      {/* 1. User Prediction Stats Strip */}
+      {user && dynStats && (
+        <section className="editorial-card grid grid-cols-4 divide-x divide-[#E2E8F0] text-center dark:divide-[#30363D]">
+          {[
+            { label: "Points", value: String(dynStats.totalPoints) },
+            { label: "Accuracy", value: `${dynStats.accuracyPct.toFixed(0)}%` },
+            { label: "Streak", value: String(dynStats.currentStreak), flame: dynStats.currentStreak >= 2 },
+            { label: "Best", value: String(dynStats.longestStreak) },
+          ].map((s) => (
+            <div key={s.label} className="py-2.5">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+                {s.label}
+              </p>
+              <p className="mt-0.5 flex items-center justify-center gap-0.5 text-sm font-black tabular-nums text-[#111827] dark:text-[#F8FAFC]">
+                {s.flame && <Flame className="h-3.5 w-3.5 text-[#DC2626] dark:text-[#EF4444]" />}
+                {s.value}
+              </p>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {/* 2. Personalized Dynamic Predictions (3–5 Active Context-Aware Picks) */}
       <section className="editorial-card overflow-hidden">
-        <div className="flex items-center justify-between gap-2 border-b border-[#E2E8F0] px-4 py-3 dark:border-[#30363D]">
+        <div className="flex items-center justify-between gap-2 border-b border-[#E2E8F0] px-3.5 py-2.5 dark:border-[#30363D] sm:px-4">
           <div className="flex items-center gap-2">
             <Target className="h-4 w-4 text-[#DC2626] dark:text-[#EF4444]" aria-hidden="true" />
-            <h2 className="text-[14px] font-bold text-[#111827] dark:text-[#F8FAFC]">
-              Over {nextOver} Prediction
+            <h2 className="text-[13.5px] font-bold text-[#111827] dark:text-[#F8FAFC]">
+              For You · Live Predictions
             </h2>
-            <span className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">
-              · Inn {currentInnings}
-            </span>
           </div>
-          <span className="text-[10.5px] font-bold tabular-nums text-[#64748B] dark:text-[#94A3B8]">
-            10 / 3 / 0 pts
+          <span className="text-[10.5px] font-semibold tabular-nums text-[#64748B] dark:text-[#94A3B8]">
+            {dynActive.length} open
           </span>
         </div>
 
-        <div className="p-4">
-          <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
-            Predict total runs (including extras) before Over {nextOver} starts. Exact earns{" "}
-            <strong className="text-[#111827] dark:text-[#F8FAFC]">10 pts</strong>, adjacent earns{" "}
-            <strong className="text-[#111827] dark:text-[#F8FAFC]">3 pts</strong>.
+        {dynLoading && dynActive.length === 0 ? (
+          <div className="space-y-2 p-4">
+            <div className="h-20 animate-pulse bg-slate-200/70 dark:bg-slate-800/70" />
+            <div className="h-20 animate-pulse bg-slate-200/70 dark:bg-slate-800/70" />
+          </div>
+        ) : dynActive.length === 0 ? (
+          <p className="px-4 py-6 text-center text-xs text-[#64748B] dark:text-[#94A3B8]">
+            No open dynamic predictions right now. New context-aware questions open automatically as play continues.
           </p>
+        ) : (
+          <div className="divide-y divide-[#E2E8F0] dark:divide-[#30363D]">
+            {dynActive.map((pred) => {
+              const userChoice = pred.userPick?.selectedOptionKey ?? null;
+              const isBusy = submittingId === pred.id;
+              const msg = dynMsg?.id === pred.id ? dynMsg : null;
 
-          {noUpcomingOver ? (
-            <div className="mt-3.5 flex items-center gap-2 border-l-[3px] border-[#64748B] bg-[#EBEDF0] px-3.5 py-2.5 text-xs text-[#475569] dark:bg-[#21262D] dark:text-[#CBD5E1]">
-              <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Final over underway. Next innings opens soon.</span>
-            </div>
-          ) : alreadyPredicted ? (
-            <div className="mt-3.5 flex items-center justify-between border-l-[3px] border-[#15803D] bg-[#F0FDF4] px-3.5 py-3 text-xs dark:border-[#10B981] dark:bg-[#10B981]/10">
-              <div className="flex items-center gap-2 text-[#14532D] dark:text-[#6EE7B7]">
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-[#15803D] dark:text-[#10B981]" />
-                <span>
-                  Picked <strong className="tabular-nums">{alreadyPredicted.bucket} runs</strong> for
-                  Over {nextOver}
-                </span>
-              </div>
-              <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#15803D] dark:text-[#10B981]">
-                Locked
-              </span>
-            </div>
-          ) : (
-            <div className="mt-3.5 grid grid-cols-3 gap-2">
-              {BUCKETS.map((b) => {
-                const isSubmittingThis = selectedBucket === b.value && submitting;
-                return (
-                  <button
-                    key={b.value}
-                    type="button"
-                    disabled={submitting}
-                    onClick={() => void submit(b.value)}
-                    className={`rounded-none border px-2 py-3.5 text-center transition disabled:opacity-60 ${
-                      isSubmittingThis
-                        ? "border-[#DC2626] bg-[#DC2626] text-white dark:border-[#EF4444] dark:bg-[#EF4444]"
-                        : "border-[#D5DAE0] bg-white text-[#111827] hover:border-[#DC2626] hover:bg-[#DC2626] hover:text-white dark:border-[#30363D] dark:bg-[#0D1117] dark:text-[#F8FAFC] dark:hover:border-[#EF4444] dark:hover:bg-[#EF4444]"
+              return (
+                <div key={pred.id} className="px-3.5 py-3 sm:px-4">
+                  <div className="flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider">
+                    <span className="text-[#64748B] dark:text-[#94A3B8]">
+                      {pred.category}
+                      {pred.lockOver !== null && ` · Locks Ov ${pred.lockOver}`}
+                    </span>
+                    <span className={`tabular-nums ${DIFF_STYLE[pred.difficulty]}`}>
+                      {pred.difficulty} · +{pred.rewardPoints} pts
+                    </span>
+                  </div>
+
+                  <p className="mt-1 text-[13px] font-bold leading-snug text-[#111827] dark:text-[#F8FAFC]">
+                    {pred.questionText}
+                  </p>
+
+                  <div
+                    className={`mt-2.5 grid gap-1.5 ${
+                      pred.options.length === 2 ? "grid-cols-2" : "grid-cols-3"
                     }`}
                   >
-                    <div className="text-[16px] font-black leading-none tabular-nums">
-                      {b.range}
-                    </div>
-                    <div className="mt-1 text-[10.5px] font-medium opacity-75">{b.label}</div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
+                    {pred.options.map((opt) => {
+                      const picked = userChoice === opt.optionKey;
+                      return (
+                        <button
+                          key={opt.optionKey}
+                          type="button"
+                          disabled={Boolean(userChoice) || isBusy || pred.status !== "open"}
+                          onClick={() => void submitDynamic(pred, opt.optionKey)}
+                          className={`rounded-none border px-2 py-2 text-[11.5px] font-semibold leading-tight transition disabled:cursor-default ${
+                            picked
+                              ? "border-[#15803D] bg-[#15803D] text-white dark:border-[#10B981] dark:bg-[#10B981] dark:text-[#0D1117]"
+                              : userChoice
+                                ? "border-[#E2E8F0] bg-[#F8FAFC] text-[#94A3B8] dark:border-[#30363D] dark:bg-[#0D1117] dark:text-[#64748B]"
+                                : "border-[#D5DAE0] bg-white text-[#111827] hover:border-[#DC2626] hover:bg-[#DC2626] hover:text-white dark:border-[#30363D] dark:bg-[#0D1117] dark:text-[#F8FAFC] dark:hover:border-[#EF4444] dark:hover:bg-[#EF4444]"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
 
-          {!user && (
+                  {userChoice && (
+                    <p className="mt-1.5 flex items-center gap-1 text-[10.5px] font-semibold text-[#15803D] dark:text-[#10B981]">
+                      <CheckCircle2 className="h-3 w-3" />{" "}
+                      {dynMatchStatus === "paused"
+                        ? "Saved · settles when play resumes"
+                        : "Locked in · Auto-settles on official data"}
+                    </p>
+                  )}
+
+                  {msg && msg.type === "err" && (
+                    <p className="mt-1.5 text-[11px] font-medium text-[#DC2626] dark:text-[#FCA5A5]">
+                      {msg.text}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {!user && (
+          <div className="border-t border-[#E2E8F0] px-3.5 py-2.5 dark:border-[#30363D] sm:px-4">
             <button
               type="button"
               onClick={onRequireAuth}
-              className="mt-3 w-full rounded-none bg-[#DC2626] py-2.5 text-xs font-bold text-white transition hover:bg-[#B91C1C] dark:bg-[#EF4444] dark:hover:bg-[#DC2626]"
+              className="w-full rounded-none bg-[#DC2626] py-2 text-xs font-bold text-white transition hover:bg-[#B91C1C] dark:bg-[#EF4444]"
             >
-              Sign in to lock predictions
+              Sign in to lock personalized picks &amp; earn points
             </button>
-          )}
+          </div>
+        )}
+      </section>
 
-          {feedback && (
+      {/* 3. Recent Settled / Void Results */}
+      {dynRecent.length > 0 && (
+        <section className="editorial-card overflow-hidden">
+          <div className="border-b border-[#E2E8F0] px-3.5 py-2 dark:border-[#30363D] sm:px-4">
+            <h3 className="text-[12px] font-bold text-[#111827] dark:text-[#F8FAFC]">
+              Recent Results
+            </h3>
+          </div>
+          <ul className="divide-y divide-[#E2E8F0] text-xs dark:divide-[#30363D]">
+            {dynRecent.slice(0, 6).map((item) => {
+              const status = item.userPick?.status ?? item.status;
+              return (
+                <li key={item.id} className="flex items-start justify-between gap-3 px-3.5 py-2.5 sm:px-4">
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold text-[#111827] dark:text-[#F8FAFC]">
+                      {item.questionText}
+                    </p>
+                    {item.resultDetail && (
+                      <p className="mt-0.5 text-[10.5px] text-[#64748B] dark:text-[#94A3B8]">
+                        {item.resultDetail}
+                      </p>
+                    )}
+                  </div>
+                  <span
+                    className={`shrink-0 text-[11px] font-extrabold uppercase tabular-nums ${
+                      status === "won"
+                        ? "text-[#15803D] dark:text-[#10B981]"
+                        : status === "lost"
+                          ? "text-[#DC2626] dark:text-[#EF4444]"
+                          : "text-[#64748B] dark:text-[#94A3B8]"
+                    }`}
+                  >
+                    {status === "won"
+                      ? `+${item.userPick?.pointsAwarded ?? item.rewardPoints}`
+                      : status === "lost"
+                        ? "0 pts"
+                        : status === "void"
+                          ? "Void"
+                          : "Locked"}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
+      {/* 4. Classic Quick Next-Over Bucket Pick (preserves existing API & leaderboard) */}
+      <section className="editorial-card overflow-hidden">
+        <div className="flex items-center justify-between border-b border-[#E2E8F0] px-3.5 py-2 dark:border-[#30363D] sm:px-4">
+          <span className="text-[12px] font-bold text-[#111827] dark:text-[#F8FAFC]">
+            Quick Over {nextOver} Bucket · Inn {currentInnings}
+          </span>
+          <span className="text-[10.5px] font-semibold tabular-nums text-[#64748B]">
+            10 / 3 / 0
+          </span>
+        </div>
+        <div className="p-3.5 sm:px-4">
+          {noUpcomingOver ? (
+            <p className="flex items-center gap-1.5 text-xs text-[#64748B]">
+              <Lock className="h-3.5 w-3.5" /> Final over underway.
+            </p>
+          ) : alreadyPredictedClassic ? (
+            <p className="text-xs font-semibold text-[#15803D] dark:text-[#10B981]">
+              Locked {alreadyPredictedClassic.bucket} runs for Over {nextOver}.
+            </p>
+          ) : (
+            <div className="grid grid-cols-3 gap-1.5">
+              {BUCKETS.map((b) => (
+                <button
+                  key={b.value}
+                  type="button"
+                  disabled={submittingClassic}
+                  onClick={() => void submitClassic(b.value)}
+                  className={`rounded-none border px-2 py-2 text-center transition ${
+                    selectedBucket === b.value && submittingClassic
+                      ? "border-[#DC2626] bg-[#DC2626] text-white"
+                      : "border-[#D5DAE0] bg-white text-[#111827] hover:border-[#DC2626] hover:bg-[#DC2626] hover:text-white dark:border-[#30363D] dark:bg-[#0D1117] dark:text-[#F8FAFC]"
+                  }`}
+                >
+                  <div className="text-xs font-black tabular-nums">{b.range}</div>
+                  <div className="text-[10px] opacity-75">{b.label}</div>
+                </button>
+              ))}
+            </div>
+          )}
+          {classicFeedback && (
             <p
-              role="status"
-              className={`mt-3 border-l-[3px] px-3 py-2 text-xs font-medium ${
-                feedback.type === "ok"
-                  ? "border-[#15803D] bg-[#F0FDF4] text-[#14532D] dark:border-[#10B981] dark:bg-[#10B981]/10 dark:text-[#6EE7B7]"
-                  : "border-[#DC2626] bg-[#FEF2F2] text-[#B91C1C] dark:border-[#EF4444] dark:bg-[#EF4444]/10 dark:text-[#FCA5A5]"
+              className={`mt-2 text-[11px] font-medium ${
+                classicFeedback.type === "ok"
+                  ? "text-[#15803D] dark:text-[#10B981]"
+                  : "text-[#DC2626] dark:text-[#FCA5A5]"
               }`}
             >
-              {feedback.text}
+              {classicFeedback.text}
             </p>
           )}
         </div>
-
-        {/* User summary strip */}
-        {user && (
-          <div className="grid grid-cols-4 divide-x divide-[#E2E8F0] border-t border-[#E2E8F0] bg-[#ECEFF3]/70 text-center dark:divide-[#30363D] dark:border-[#30363D] dark:bg-[#0D1117]/60">
-            {[
-              { label: "Rank", value: myEntry ? `#${myEntry.rank}` : "—" },
-              { label: "Points", value: String(totalPoints) },
-              { label: "Exact", value: String(exactHits) },
-              { label: "Close", value: String(closeHits) },
-            ].map((s) => (
-              <div key={s.label} className="py-2">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
-                  {s.label}
-                </p>
-                <p className="text-sm font-black tabular-nums text-[#111827] dark:text-[#F8FAFC]">
-                  {s.value}
-                </p>
-              </div>
-            ))}
-          </div>
-        )}
       </section>
 
-      {/* 2. Your Predictions Table */}
+      {/* 5. Multi-Scope Leaderboards (Match · Daily · Weekly · Monthly · Global) */}
       <section className="editorial-card overflow-hidden">
-        <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-2.5 dark:border-[#30363D]">
-          <h3 className="text-[13px] font-bold text-[#111827] dark:text-[#F8FAFC]">
-            Your Predictions
-          </h3>
-          {predictions.length > 0 && (
-            <span className="text-[11px] font-semibold tabular-nums text-[#64748B] dark:text-[#94A3B8]">
-              {predictions.length} {predictions.length === 1 ? "pick" : "picks"}
-            </span>
-          )}
-        </div>
-
-        {!user ? (
-          <p className="px-4 py-6 text-center text-xs text-[#64748B] dark:text-[#94A3B8]">
-            Sign in to track your over-by-over picks and points.
-          </p>
-        ) : predictions.length === 0 ? (
-          <p className="px-4 py-6 text-center text-xs text-[#64748B] dark:text-[#94A3B8]">
-            No predictions yet. Pick a bucket for Over {nextOver}.
-          </p>
-        ) : (
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-[#E2E8F0] bg-[#ECEFF3]/60 text-[10.5px] font-semibold uppercase tracking-wide text-[#64748B] dark:border-[#30363D] dark:bg-[#21262D]/50 dark:text-[#94A3B8]">
-                <th className="py-2 pl-4 pr-2">Over</th>
-                <th className="px-2 py-2">Pick</th>
-                <th className="py-2 pl-2 pr-4 text-right">Result</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#30363D]">
-              {predictions.slice(0, 12).map((p) => (
-                <tr key={p.id}>
-                  <td className="py-2.5 pl-4 pr-2 font-semibold tabular-nums text-[#111827] dark:text-[#F8FAFC]">
-                    Inn {p.innings} · Ov {p.over}
-                  </td>
-                  <td className="px-2 py-2.5 font-bold tabular-nums text-[#475569] dark:text-[#CBD5E1]">
-                    {p.bucket} runs
-                  </td>
-                  <td className="py-2.5 pl-2 pr-4 text-right font-extrabold tabular-nums">
-                    {p.pointsAwarded === null ? (
-                      <span className="font-semibold text-[#64748B] dark:text-[#94A3B8]">
-                        Pending
-                      </span>
-                    ) : p.pointsAwarded === 10 ? (
-                      <span className="text-[#15803D] dark:text-[#10B981]">+10 pts</span>
-                    ) : p.pointsAwarded === 3 ? (
-                      <span className="text-[#92400E] dark:text-[#F59E0B]">+3 pts</span>
-                    ) : (
-                      <span className="text-[#64748B] dark:text-[#94A3B8]">0 pts</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </section>
-
-      {/* 3. Embedded Live Leaderboard */}
-      <section className="editorial-card overflow-hidden">
-        <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-2.5 dark:border-[#30363D]">
-          <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] px-3.5 py-2.5 dark:border-[#30363D] sm:px-4">
+          <div className="flex items-center gap-1.5">
             <Trophy className="h-3.5 w-3.5 text-[#DC2626] dark:text-[#EF4444]" aria-hidden="true" />
             <h3 className="text-[13px] font-bold text-[#111827] dark:text-[#F8FAFC]">
-              Match Leaderboard
+              Prediction Rankings
             </h3>
           </div>
-          <span className="text-[11px] font-semibold tabular-nums text-[#64748B] dark:text-[#94A3B8]">
-            {leaderboard.length} {leaderboard.length === 1 ? "fan" : "fans"}
-          </span>
+          <div className="flex items-center gap-1 overflow-x-auto">
+            {SCOPES.map((sc) => (
+              <button
+                key={sc.id}
+                type="button"
+                onClick={() => setScope(sc.id)}
+                className={`shrink-0 rounded-none px-2 py-0.5 text-[10.5px] font-bold transition ${
+                  scope === sc.id
+                    ? "bg-[#DC2626] text-white dark:bg-[#EF4444]"
+                    : "text-[#64748B] hover:bg-[#E2E8F0]/70 dark:text-[#94A3B8] dark:hover:bg-[#21262D]"
+                }`}
+              >
+                {sc.label}
+              </button>
+            ))}
+          </div>
         </div>
 
-        {lastScored && (
-          <div className="border-b border-[#E2E8F0] bg-[#ECEFF3]/60 px-4 py-2 text-[11px] text-[#475569] dark:border-[#30363D] dark:bg-[#0D1117]/60 dark:text-[#CBD5E1]">
-            Last scored: <strong>Inn {lastScored.innings}, Ov {lastScored.over}</strong> —{" "}
-            <strong className="tabular-nums text-[#111827] dark:text-[#F8FAFC]">
-              {lastScored.actualRuns} runs ({lastScored.actualBucket})
-            </strong>
+        {lastScored && scope === "match" && (
+          <div className="border-b border-[#E2E8F0] bg-[#ECEFF3]/60 px-3.5 py-1.5 text-[11px] text-[#475569] dark:border-[#30363D] dark:bg-[#0D1117]/60 dark:text-[#CBD5E1] sm:px-4">
+            Last over: <strong>Inn {lastScored.innings}, Ov {lastScored.over}</strong> —{" "}
+            <strong className="tabular-nums">{lastScored.actualRuns} runs ({lastScored.actualBucket})</strong>
           </div>
         )}
 
-        {leaderboard.length === 0 ? (
+        {scopeBoard.length === 0 && (scope !== "match" || leaderboard.length === 0) ? (
           <p className="px-4 py-6 text-center text-xs text-[#64748B] dark:text-[#94A3B8]">
-            No scored predictions in this match yet.
+            No settled rankings for this window yet. Lock a pick above to climb the board.
           </p>
         ) : (
           <table className="w-full text-left text-xs">
             <thead>
-              <tr className="border-b border-[#E2E8F0] bg-[#ECEFF3]/40 text-[10.5px] font-semibold uppercase tracking-wide text-[#64748B] dark:border-[#30363D] dark:bg-[#21262D]/40 dark:text-[#94A3B8]">
-                <th className="w-10 py-2 pl-4 pr-1">#</th>
+              <tr className="border-b border-[#E2E8F0] bg-[#ECEFF3]/40 text-[10px] font-semibold uppercase tracking-wide text-[#64748B] dark:border-[#30363D] dark:bg-[#21262D]/40 dark:text-[#94A3B8]">
+                <th className="w-9 py-2 pl-3.5 pr-1">#</th>
                 <th className="px-2 py-2">Fan</th>
-                <th className="px-2 py-2 text-right">Exact</th>
-                <th className="px-2 py-2 text-right">Close</th>
-                <th className="py-2 pl-2 pr-4 text-right">Pts</th>
+                <th className="px-2 py-2 text-right">Acc</th>
+                <th className="px-2 py-2 text-right">Streak</th>
+                <th className="py-2 pl-2 pr-3.5 text-right">Pts</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#30363D]">
-              {leaderboard.slice(0, 8).map((entry) => {
-                const isMe = entry.userId === user?.id;
-                return (
-                  <tr
-                    key={entry.userId}
-                    className={
-                      isMe
-                        ? "border-l-[3px] border-l-[#DC2626] bg-[#FEF2F2]/70 dark:border-l-[#EF4444] dark:bg-[#EF4444]/10"
-                        : ""
-                    }
-                  >
-                    <td className="py-2.5 pl-4 pr-1 font-black tabular-nums text-[#64748B] dark:text-[#94A3B8]">
-                      {entry.rank}
-                    </td>
-                    <td className="px-2 py-2.5 font-semibold text-[#111827] dark:text-[#F8FAFC]">
-                      {entry.name}
-                      {isMe && (
-                        <span className="ml-1.5 text-[10px] font-bold uppercase text-[#DC2626] dark:text-[#EF4444]">
-                          You
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-2 py-2.5 text-right tabular-nums text-[#475569] dark:text-[#CBD5E1]">
-                      {entry.exactHits}
-                    </td>
-                    <td className="px-2 py-2.5 text-right tabular-nums text-[#475569] dark:text-[#CBD5E1]">
-                      {entry.adjacentHits}
-                    </td>
-                    <td className="py-2.5 pl-2 pr-4 text-right font-black tabular-nums text-[#111827] dark:text-[#F8FAFC]">
-                      {entry.totalPoints}
-                    </td>
-                  </tr>
-                );
-              })}
+              {scopeBoard.length > 0
+                ? scopeBoard.slice(0, 10).map((entry) => {
+                    const isMe = entry.userId === user?.id;
+                    return (
+                      <tr
+                        key={entry.userId}
+                        className={
+                          isMe
+                            ? "border-l-[3px] border-l-[#DC2626] bg-[#FEF2F2]/70 dark:border-l-[#EF4444] dark:bg-[#EF4444]/10"
+                            : ""
+                        }
+                      >
+                        <td className="py-2 pl-3.5 pr-1 font-black tabular-nums text-[#64748B]">
+                          {entry.rank}
+                        </td>
+                        <td className="px-2 py-2 font-semibold text-[#111827] dark:text-[#F8FAFC]">
+                          {entry.name}
+                          {isMe && (
+                            <span className="ml-1 text-[9.5px] font-bold uppercase text-[#DC2626]">
+                              You
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-2 py-2 text-right tabular-nums text-[#475569] dark:text-[#CBD5E1]">
+                          {entry.accuracyPct.toFixed(0)}%
+                        </td>
+                        <td className="px-2 py-2 text-right tabular-nums text-[#475569] dark:text-[#CBD5E1]">
+                          {entry.currentStreak}
+                        </td>
+                        <td className="py-2 pl-2 pr-3.5 text-right font-black tabular-nums text-[#111827] dark:text-[#F8FAFC]">
+                          {entry.totalPoints}
+                        </td>
+                      </tr>
+                    );
+                  })
+                : leaderboard.slice(0, 10).map((entry) => {
+                    const isMe = entry.userId === user?.id;
+                    return (
+                      <tr key={entry.userId}>
+                        <td className="py-2 pl-3.5 pr-1 font-black tabular-nums text-[#64748B]">
+                          {entry.rank}
+                        </td>
+                        <td className="px-2 py-2 font-semibold text-[#111827] dark:text-[#F8FAFC]">
+                          {entry.name}
+                          {isMe && (
+                            <span className="ml-1 text-[9.5px] font-bold uppercase text-[#DC2626]">
+                              You
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-2 py-2 text-right tabular-nums text-[#475569]">—</td>
+                        <td className="px-2 py-2 text-right tabular-nums text-[#475569]">—</td>
+                        <td className="py-2 pl-2 pr-3.5 text-right font-black tabular-nums text-[#111827] dark:text-[#F8FAFC]">
+                          {entry.totalPoints}
+                        </td>
+                      </tr>
+                    );
+                  })}
             </tbody>
           </table>
         )}

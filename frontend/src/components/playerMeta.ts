@@ -1,4 +1,7 @@
 import type { InternationalTeam, TeamPlayer } from "../types";
+import staticPlayerImages from "../data/playerImages.json";
+
+const STATIC_PLAYER_IMAGES = staticPlayerImages as Record<string, string>;
 
 const BATTER_STYLES: Record<string, string> = {
   "Rohit Sharma": "RHB",
@@ -70,13 +73,52 @@ export const TEAM_LINEUPS: Record<string, readonly string[]> = {
 };
 
 const dynamicCatalog = new Map<string, InternationalTeam>();
+const playerById = new Map<string, TeamPlayer>();
+const playerIdByTeamAndName = new Map<string, string>();
+const playerImageCache = new Map<string, string | null>();
 
-/** Hydrates the frontend lineup helper from GET /api/teams (single source of truth). */
+export function buildPlayerSlugId(team: string, name: string): string {
+  const slug = name
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return `${team.toLowerCase()}-${slug}`;
+}
+
+/** Hydrates the frontend lineup & ID-mapped player photo cache from GET /api/teams. */
 export function registerTeamsCatalog(teams: InternationalTeam[]): void {
   dynamicCatalog.clear();
+  playerById.clear();
+  playerIdByTeamAndName.clear();
+  playerImageCache.clear();
   for (const t of teams) {
-    dynamicCatalog.set(t.code.toUpperCase(), t);
+    const code = t.code.toUpperCase();
+    dynamicCatalog.set(code, t);
+    for (const pl of t.players) {
+      const pid = pl.id?.trim() || buildPlayerSlugId(code, pl.name);
+      playerById.set(pid, { ...pl, id: pid });
+      playerIdByTeamAndName.set(`${code}::${pl.name.toLowerCase()}`, pid);
+      playerImageCache.set(pid, pl.imageUrl?.trim() || null);
+    }
   }
+}
+
+export function resolvePlayerId(team: string, name: string): string {
+  const key = `${team.toUpperCase()}::${name.toLowerCase()}`;
+  return playerIdByTeamAndName.get(key) ?? buildPlayerSlugId(team, name);
+}
+
+export function getPlayerById(playerId: string): TeamPlayer | null {
+  return playerById.get(playerId) ?? null;
+}
+
+export function getPlayerImageUrlById(playerId: string): string | null {
+  if (playerImageCache.has(playerId)) {
+    const cached = playerImageCache.get(playerId);
+    if (cached) return cached;
+  }
+  return STATIC_PLAYER_IMAGES[playerId] ?? null;
 }
 
 export function getTeamInfo(code: string): InternationalTeam | null {

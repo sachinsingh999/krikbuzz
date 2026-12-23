@@ -1,9 +1,12 @@
 {
+  "id": "/",
   "name": "Krikbuzz Live — Match Centre",
   "short_name": "Krikbuzz",
   "description": "Real-time cricket match centre with live commentary, predictions, fan chat, awards, and grounded AI.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
+  "orientation": "portrait-primary",
   "background_color": "#0D1117",
   "theme_color": "#111827",
   "icons": [

@@ -174,23 +174,50 @@ async function callGroq(
   }
 }
 
+const PROVIDER_COOLDOWN_MS = 30_000;
+const providerCooldownUntil = new Map<Provider, number>();
+
+function getProviderOrder(): Provider[] {
+  const order: Provider[] = [];
+  const primary = resolveProvider();
+  if (primary) order.push(primary);
+  if (primary !== "gemini" && env.geminiApiKey) order.push("gemini");
+  if (primary !== "groq" && env.groqApiKey) order.push("groq");
+
+  const now = Date.now();
+  const healthy = order.filter((p) => (providerCooldownUntil.get(p) ?? 0) <= now);
+  const cooling = order.filter((p) => (providerCooldownUntil.get(p) ?? 0) > now);
+  return [...healthy, ...cooling];
+}
+
 export async function generateAiText(
   prompt: string,
   options: GenerateTextOptions = {},
 ): Promise<string | null> {
-  const provider = resolveProvider();
-  if (!provider) return null;
-  const startedAt = Date.now();
-  const result =
-    provider === "groq"
-      ? await callGroq(prompt, options)
-      : await callGemini(prompt, options);
-  recordAiCall({
-    provider,
-    ok: result !== null,
-    latencyMs: Date.now() - startedAt,
-    ...(result === null ? { error: `${provider} returned null or timed out` } : {}),
-    timestamp: new Date().toISOString(),
-  });
-  return result;
+  const providers = getProviderOrder();
+  if (providers.length === 0) return null;
+
+  for (const provider of providers) {
+    const startedAt = Date.now();
+    const result =
+      provider === "groq"
+        ? await callGroq(prompt, options)
+        : await callGemini(prompt, options);
+    recordAiCall({
+      provider,
+      ok: result !== null,
+      latencyMs: Date.now() - startedAt,
+      ...(result === null ? { error: `${provider} returned null or timed out` } : {}),
+      timestamp: new Date().toISOString(),
+    });
+    if (result !== null) {
+      providerCooldownUntil.delete(provider);
+      return result;
+    }
+    if (providers.length > 1) {
+      providerCooldownUntil.set(provider, Date.now() + PROVIDER_COOLDOWN_MS);
+    }
+  }
+
+  return null;
 }

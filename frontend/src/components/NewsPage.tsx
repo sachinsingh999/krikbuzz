@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, Newspaper, Trophy } from "lucide-react";
+import { ArrowLeft, Bookmark, Check, ExternalLink, Newspaper, Share2, Trophy } from "lucide-react";
 import { api } from "../api/client";
 import type { HistoricalRecordsOverview, NewsArticle } from "../types";
+import {
+  estimateReadMinutes,
+  getKickerLabel,
+  loadBookmarks,
+  NewsCard,
+  toggleBookmarkStorage,
+} from "./NewsCard";
+import { resolvePlayerId } from "./playerMeta";
 import { PlayerAvatar, TeamFlag } from "./TeamAssets";
 
 type NewsFilter = "latest" | "top" | "batting" | "bowling" | "record" | "report";
@@ -59,6 +67,8 @@ export function NewsPage({
 
   const [detailArticle, setDetailArticle] = useState<NewsArticle | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [savedArticle, setSavedArticle] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   const fetchArticles = useCallback(async (nextFilter: NewsFilter, nextPage: number, append: boolean) => {
     if (append) setLoadingMore(true);
@@ -120,6 +130,8 @@ export function NewsPage({
       setDetailArticle(null);
       return;
     }
+    setSavedArticle(loadBookmarks().has(selectedArticleId));
+    setCopiedLink(false);
     const local = [...liveIncoming, ...articles].find((a) => a.id === selectedArticleId);
     if (local) {
       setDetailArticle(local);
@@ -134,138 +146,331 @@ export function NewsPage({
       .finally(() => setDetailLoading(false));
   }, [selectedArticleId, articles, liveIncoming]);
 
+  const handleCopyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
   if (selectedArticleId) {
+    const statEntries = detailArticle
+      ? Object.entries(detailArticle.stats ?? {}).filter(
+          ([, v]) => v !== null && v !== undefined && v !== "",
+        )
+      : [];
+
+    const relatedPool = [...liveIncoming, ...articles].filter(
+      (a, idx, arr) =>
+        a.id !== selectedArticleId && arr.findIndex((x) => x.id === a.id) === idx,
+    );
+    const relatedArticles = detailArticle
+      ? [
+          ...relatedPool.filter(
+            (a) =>
+              a.category === detailArticle.category ||
+              (detailArticle.teamCode &&
+                (a.teamCode === detailArticle.teamCode ||
+                  a.opponentCode === detailArticle.teamCode)),
+          ),
+          ...relatedPool.filter(
+            (a) =>
+              a.category !== detailArticle.category &&
+              (!detailArticle.teamCode ||
+                (a.teamCode !== detailArticle.teamCode &&
+                  a.opponentCode !== detailArticle.teamCode)),
+          ),
+        ].slice(0, 5)
+      : relatedPool.slice(0, 5);
+
+    const hasDistinctBody =
+      detailArticle &&
+      detailArticle.body.trim().length > 0 &&
+      detailArticle.body.trim() !== detailArticle.summary.trim();
+
     return (
       <div className="grid gap-3 lg:grid-cols-[1fr_320px] lg:items-start">
-        <article className="editorial-card overflow-hidden">
-          <div className="flex items-center justify-between border-b border-[#E2E8F0] px-5 py-3 dark:border-[#30363D]">
-            <button
-              type="button"
-              onClick={onBackToList}
-              className="inline-flex items-center gap-1.5 text-xs font-bold text-[#475569] hover:text-[#DC2626] dark:text-[#94A3B8] dark:hover:text-[#EF4444]"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Back to News</span>
-            </button>
-            {detailArticle && (
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[#DC2626] dark:text-[#EF4444]">
-                {CATEGORY_LABEL[detailArticle.category] ?? detailArticle.category}
-              </span>
-            )}
-          </div>
-
-          {detailLoading ? (
-            <div className="space-y-3 p-6">
-              <div className="h-7 w-3/4 animate-pulse bg-slate-200 dark:bg-slate-800" />
-              <div className="h-4 w-full animate-pulse bg-slate-200 dark:bg-slate-800" />
-              <div className="h-24 w-full animate-pulse bg-slate-200 dark:bg-slate-800" />
-            </div>
-          ) : !detailArticle ? (
-            <div className="p-8 text-center">
-              <p className="text-sm font-bold text-[#111827] dark:text-[#F8FAFC]">
-                Article not found
-              </p>
+        <div className="space-y-3">
+          <article className="editorial-card overflow-hidden">
+            {/* Top Utility Bar */}
+            <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-2.5 dark:border-[#30363D] sm:px-5">
               <button
                 type="button"
                 onClick={onBackToList}
-                className="mt-3 bg-[#DC2626] px-3 py-1.5 text-xs font-bold text-white"
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-[#475569] transition hover:text-[#DC2626] dark:text-[#94A3B8] dark:hover:text-[#EF4444]"
               >
-                Return to News
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>All News</span>
               </button>
-            </div>
-          ) : (
-            <div className="p-5 sm:p-7">
-              <div className="flex items-start gap-4">
-                {detailArticle.playerName && detailArticle.teamCode ? (
-                  <PlayerAvatar
-                    team={detailArticle.teamCode}
-                    name={detailArticle.playerName}
-                    size={64}
-                    shape="square"
-                  />
-                ) : detailArticle.teamCode ? (
-                  <TeamFlag team={detailArticle.teamCode} size={52} />
-                ) : null}
-                <div className="min-w-0 flex-1">
-                  <h1 className="text-xl font-black leading-tight tracking-tight text-[#111827] dark:text-[#F8FAFC] sm:text-2xl">
-                    {detailArticle.headline}
-                  </h1>
-                  <p className="mt-1.5 text-xs text-[#64748B] dark:text-[#94A3B8]">
-                    {formatTimeAgo(detailArticle.publishedAt)} ·{" "}
-                    {detailArticle.source === "ai" ? "AI-assisted recap" : "Verified match desk"}
-                    {detailArticle.matchCycleId ? ` · ${detailArticle.matchCycleId}` : ""}
-                  </p>
-                </div>
-              </div>
 
-              <p className="mt-4 border-l-2 border-[#DC2626] pl-3.5 text-sm font-semibold leading-relaxed text-[#334155] dark:border-[#EF4444] dark:text-[#CBD5E1]">
-                {detailArticle.summary}
-              </p>
-
-              <div className="mt-4 space-y-3 whitespace-pre-line text-[14px] leading-relaxed text-[#111827] dark:text-[#E2E8F0]">
-                {detailArticle.body}
-              </div>
-
-              {Object.keys(detailArticle.stats ?? {}).length > 0 && (
-                <div className="mt-6 border-t border-[#E2E8F0] pt-4 dark:border-[#30363D]">
-                  <h2 className="text-[11px] font-extrabold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
-                    Verified Match Figures
-                  </h2>
-                  <dl className="mt-2.5 grid grid-cols-2 gap-x-6 gap-y-2 text-xs sm:grid-cols-3">
-                    {Object.entries(detailArticle.stats)
-                      .filter(([, v]) => v !== null && v !== undefined && v !== "")
-                      .map(([k, v]) => (
-                        <div key={k} className="border-b border-[#E2E8F0]/70 pb-1.5 dark:border-[#30363D]/70">
-                          <dt className="text-[10.5px] capitalize text-[#64748B] dark:text-[#94A3B8]">
-                            {k.replace(/([A-Z])/g, " $1").replace(/_/g, " ")}
-                          </dt>
-                          <dd className="font-bold tabular-nums text-[#111827] dark:text-[#F8FAFC]">
-                            {String(v === "simulation_record" ? "Krikbuzz Live sim record" : v)}
-                          </dd>
-                        </div>
-                      ))}
-                  </dl>
-                </div>
-              )}
-
-              {detailArticle.category === "record" && (
-                <p className="mt-4 text-[11px] italic text-[#64748B] dark:text-[#94A3B8]">
-                  Note: Records shown here are Krikbuzz Live simulation records verified against
-                  stored demo matches, not real-world international cricket records.
-                </p>
-              )}
-
-              <div className="mt-6 flex flex-wrap gap-2.5 border-t border-[#E2E8F0] pt-4 dark:border-[#30363D]">
-                {detailArticle.archiveMatchId ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => onOpenMatch(detailArticle.archiveMatchId!, "report")}
-                      className="bg-[#DC2626] px-4 py-2 text-xs font-bold text-white hover:bg-[#B91C1C] dark:bg-[#EF4444]"
-                    >
-                      View Post-Match Report & Awards
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onOpenMatch(detailArticle.archiveMatchId!, "live")}
-                      className="border border-[#CBD5E1] px-4 py-2 text-xs font-bold text-[#111827] hover:border-[#DC2626] dark:border-[#30363D] dark:text-[#F8FAFC]"
-                    >
-                      View Full Scorecard
-                    </button>
-                  </>
-                ) : (
+              {detailArticle && (
+                <div className="flex items-center gap-2">
+                  <span className="border border-[#DC2626]/30 bg-[#FEF2F2] px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[#DC2626] dark:border-[#EF4444]/30 dark:bg-[#EF4444]/10 dark:text-[#EF4444]">
+                    {CATEGORY_LABEL[detailArticle.category] ?? detailArticle.category}
+                  </span>
                   <button
                     type="button"
-                    onClick={() => onOpenMatch(detailArticle.matchId, "live")}
-                    className="bg-[#DC2626] px-4 py-2 text-xs font-bold text-white hover:bg-[#B91C1C] dark:bg-[#EF4444]"
+                    onClick={() => setSavedArticle(toggleBookmarkStorage(detailArticle.id))}
+                    aria-label={savedArticle ? "Remove bookmark" : "Bookmark story"}
+                    title={savedArticle ? "Saved" : "Save story"}
+                    className={`inline-flex h-7 w-7 items-center justify-center border transition ${
+                      savedArticle
+                        ? "border-[#DC2626] bg-[#FEF2F2] text-[#DC2626] dark:border-[#EF4444] dark:bg-[#EF4444]/10 dark:text-[#EF4444]"
+                        : "border-[#E2E8F0] text-[#475569] hover:border-[#CBD5E1] hover:text-[#111827] dark:border-[#30363D] dark:text-[#94A3B8] dark:hover:text-white"
+                    }`}
                   >
-                    Open Live Match Centre
+                    <Bookmark className="h-3.5 w-3.5" fill={savedArticle ? "currentColor" : "none"} />
                   </button>
-                )}
-              </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyLink()}
+                    aria-label="Copy article link"
+                    title={copiedLink ? "Link copied" : "Copy link"}
+                    className="inline-flex h-7 items-center gap-1 border border-[#E2E8F0] px-2 text-[11px] font-semibold text-[#475569] transition hover:border-[#CBD5E1] hover:text-[#111827] dark:border-[#30363D] dark:text-[#94A3B8] dark:hover:text-white"
+                  >
+                    {copiedLink ? (
+                      <>
+                        <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Share2 className="h-3 w-3" />
+                        <span className="hidden sm:inline">Share</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
             </div>
+
+            {detailLoading ? (
+              <div className="space-y-3 p-5 sm:p-6">
+                <div className="h-24 w-full animate-pulse bg-slate-200 dark:bg-slate-800" />
+                <div className="h-7 w-3/4 animate-pulse bg-slate-200 dark:bg-slate-800" />
+                <div className="h-4 w-full animate-pulse bg-slate-200 dark:bg-slate-800" />
+                <div className="h-20 w-full animate-pulse bg-slate-200 dark:bg-slate-800" />
+              </div>
+            ) : !detailArticle ? (
+              <div className="p-8 text-center">
+                <p className="text-sm font-bold text-[#111827] dark:text-[#F8FAFC]">
+                  Article not found
+                </p>
+                <button
+                  type="button"
+                  onClick={onBackToList}
+                  className="mt-3 bg-[#DC2626] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#B91C1C]"
+                >
+                  Return to News
+                </button>
+              </div>
+            ) : (
+              <div>
+                {/* Compact Editorial Hero Banner */}
+                {(detailArticle.teamCode || detailArticle.playerName) && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] bg-[#0F172A] px-5 py-4 text-white dark:border-[#30363D] dark:bg-[#0D1117] sm:px-6">
+                    <div className="flex items-center gap-3">
+                      {detailArticle.playerName && detailArticle.teamCode ? (
+                        <PlayerAvatar
+                          playerId={resolvePlayerId(detailArticle.teamCode, detailArticle.playerName)}
+                          team={detailArticle.teamCode}
+                          name={detailArticle.playerName}
+                          shape="square"
+                          className="h-14 w-14 rounded-none border border-white/20 bg-slate-800"
+                        />
+                      ) : detailArticle.teamCode ? (
+                        <div className="flex items-center gap-2">
+                          <TeamFlag team={detailArticle.teamCode} size={36} />
+                          {detailArticle.opponentCode && (
+                            <>
+                              <span className="text-[11px] font-bold uppercase tracking-widest text-slate-400">
+                                vs
+                              </span>
+                              <TeamFlag team={detailArticle.opponentCode} size={36} />
+                            </>
+                          )}
+                        </div>
+                      ) : null}
+
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-[#F87171]">
+                          {getKickerLabel(detailArticle.category)}
+                          {detailArticle.loopCount > 0 ? ` · Match #${detailArticle.loopCount}` : ""}
+                        </p>
+                        <p className="mt-0.5 text-sm font-extrabold tracking-tight text-white">
+                          {detailArticle.playerName
+                            ? `${detailArticle.playerName}${detailArticle.teamCode ? ` (${detailArticle.teamCode})` : ""}`
+                            : detailArticle.teamCode && detailArticle.opponentCode
+                              ? `${detailArticle.teamCode} vs ${detailArticle.opponentCode}`
+                              : detailArticle.teamCode ?? "Krikbuzz Match Desk"}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-300">
+                      <span
+                        className={`inline-block h-1.5 w-1.5 ${
+                          detailArticle.archiveMatchId ? "bg-slate-400" : "bg-[#EF4444]"
+                        }`}
+                      />
+                      <span>{detailArticle.archiveMatchId ? "Completed Match" : "Live Match"}</span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Article Content */}
+                <div className="p-5 sm:p-6">
+                  <h1 className="text-[22px] font-black leading-tight tracking-tight text-[#111827] dark:text-[#F8FAFC] sm:text-[26px]">
+                    {detailArticle.headline}
+                  </h1>
+
+                  <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-[#E2E8F0] pb-3.5 text-[11.5px] font-medium text-[#64748B] dark:border-[#30363D] dark:text-[#94A3B8]">
+                    <span>{formatTimeAgo(detailArticle.publishedAt)}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {detailArticle.source === "ai" ? "AI-assisted recap" : "Verified Match Desk"}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>{estimateReadMinutes(detailArticle)} min read</span>
+                    {detailArticle.teamCode && detailArticle.opponentCode && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="inline-flex items-center gap-1 font-semibold text-[#334155] dark:text-[#CBD5E1]">
+                          <TeamFlag team={detailArticle.teamCode} size={13} />
+                          <span>{detailArticle.teamCode}</span>
+                          <span className="text-[#94A3B8]">vs</span>
+                          <TeamFlag team={detailArticle.opponentCode} size={13} />
+                          <span>{detailArticle.opponentCode}</span>
+                        </span>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Lead Standfirst */}
+                  <p className="mt-4 border-l-[3px] border-[#DC2626] bg-[#F8FAFC] px-3.5 py-2.5 text-[14px] font-semibold leading-relaxed text-[#1E293B] dark:border-[#EF4444] dark:bg-[#0D1117] dark:text-[#E2E8F0]">
+                    {detailArticle.summary}
+                  </p>
+
+                  {/* Body Copy */}
+                  {hasDistinctBody && (
+                    <div className="mt-4 max-w-[68ch] space-y-3 whitespace-pre-line text-[14px] leading-[1.7] text-[#334155] dark:text-[#CBD5E1]">
+                      {detailArticle.body}
+                    </div>
+                  )}
+
+                  {/* Verified Figures Grid */}
+                  {statEntries.length > 0 && (
+                    <div className="mt-5">
+                      <div className="mb-2 flex items-center gap-2.5">
+                        <h2 className="shrink-0 text-[10.5px] font-extrabold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+                          Key Figures
+                        </h2>
+                        <div className="h-px flex-1 border-t border-dashed border-[#CBD5E1] dark:border-[#30363D]" />
+                      </div>
+                      <dl className="grid grid-cols-2 gap-px border border-[#E2E8F0] bg-[#E2E8F0] dark:border-[#30363D] dark:bg-[#30363D] sm:grid-cols-3 md:grid-cols-4">
+                        {statEntries.map(([k, v]) => (
+                          <div
+                            key={k}
+                            className="bg-white px-3.5 py-2.5 dark:bg-[#161B22]"
+                          >
+                            <dt className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+                              {k.replace(/([A-Z])/g, " $1").replace(/_/g, " ")}
+                            </dt>
+                            <dd className="mt-0.5 text-[18px] font-black leading-tight tabular-nums text-[#111827] dark:text-[#F8FAFC]">
+                              {String(v === "simulation_record" ? "Sim Record" : v)}
+                            </dd>
+                          </div>
+                        ))}
+                      </dl>
+                    </div>
+                  )}
+
+                  {detailArticle.category === "record" && (
+                    <p className="mt-4 border-l-2 border-[#94A3B8] pl-3 text-[11px] italic text-[#64748B] dark:text-[#94A3B8]">
+                      Note: Records shown here are Krikbuzz Live simulation records verified against
+                      stored demo matches, not real-world international cricket records.
+                    </p>
+                  )}
+                </div>
+
+                {/* Integrated Match Action Footer */}
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8F0] bg-[#F8FAFC] px-5 py-3 dark:border-[#30363D] dark:bg-[#0D1117] sm:px-6">
+                  <div className="flex items-center gap-2 text-xs text-[#475569] dark:text-[#94A3B8]">
+                    {detailArticle.teamCode && <TeamFlag team={detailArticle.teamCode} size={18} />}
+                    <span className="font-bold text-[#111827] dark:text-[#F8FAFC]">
+                      {detailArticle.teamCode && detailArticle.opponentCode
+                        ? `${detailArticle.teamCode} vs ${detailArticle.opponentCode}`
+                        : "Match Centre"}
+                    </span>
+                    {detailArticle.loopCount > 0 && <span>· Match #{detailArticle.loopCount}</span>}
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    {detailArticle.archiveMatchId ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onOpenMatch(detailArticle.archiveMatchId!, "report")}
+                          className="inline-flex items-center gap-1.5 bg-[#DC2626] px-3.5 py-2 text-xs font-bold text-white transition hover:bg-[#B91C1C] dark:bg-[#EF4444]"
+                        >
+                          <span>Post-Match Report</span>
+                          <ExternalLink className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onOpenMatch(detailArticle.archiveMatchId!, "live")}
+                          className="border border-[#CBD5E1] bg-white px-3.5 py-2 text-xs font-bold text-[#111827] transition hover:border-[#DC2626] hover:text-[#DC2626] dark:border-[#30363D] dark:bg-[#161B22] dark:text-[#F8FAFC]"
+                        >
+                          Full Scorecard
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onOpenMatch(detailArticle.matchId, "live")}
+                        className="inline-flex items-center gap-1.5 bg-[#DC2626] px-3.5 py-2 text-xs font-bold text-white transition hover:bg-[#B91C1C] dark:bg-[#EF4444]"
+                      >
+                        <span>Open Live Match Centre</span>
+                        <ExternalLink className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </article>
+
+          {/* More Stories */}
+          {relatedArticles.length > 0 && (
+            <section className="editorial-card overflow-hidden">
+              <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-2.5 dark:border-[#30363D]">
+                <h2 className="text-[12px] font-extrabold uppercase tracking-wider text-[#111827] dark:text-[#F8FAFC]">
+                  More Cricket Stories
+                </h2>
+                <button
+                  type="button"
+                  onClick={onBackToList}
+                  className="text-[11px] font-bold text-[#DC2626] hover:underline dark:text-[#EF4444]"
+                >
+                  View all
+                </button>
+              </div>
+              <div className="space-y-2.5 bg-[#E5E8EC] p-2.5 dark:bg-[#0D1117] sm:p-3">
+                {relatedArticles.map((article) => (
+                  <NewsCard
+                    key={article.id}
+                    article={article}
+                    timeLabel={formatTimeAgo(article.publishedAt)}
+                    onOpen={(id) => onOpenArticle(id)}
+                  />
+                ))}
+              </div>
+            </section>
           )}
-        </article>
+        </div>
 
         <SimulationRecordsCard records={records} onOpenMatch={onOpenMatch} />
       </div>
@@ -333,59 +538,16 @@ export function NewsPage({
             </p>
           </div>
         ) : (
-          <ul className="divide-y divide-[#E2E8F0] dark:divide-[#30363D]">
+          <div className="space-y-2.5 bg-[#E5E8EC] p-2.5 dark:bg-[#0D1117] sm:p-3">
             {articles.map((article) => (
-              <li key={article.id}>
-                <button
-                  type="button"
-                  onClick={() => onOpenArticle(article.id)}
-                  className="flex w-full items-start gap-3.5 p-4 text-left transition hover:bg-[#EBEDF0] dark:hover:bg-[#21262D]"
-                >
-                  {article.playerName && article.teamCode ? (
-                    <PlayerAvatar
-                      team={article.teamCode}
-                      name={article.playerName}
-                      size={52}
-                      shape="square"
-                    />
-                  ) : article.teamCode ? (
-                    <div className="flex h-[52px] w-[52px] shrink-0 items-center justify-center border border-[#D5DAE0] bg-white dark:border-[#30363D] dark:bg-[#0D1117]">
-                      <TeamFlag team={article.teamCode} size={32} />
-                    </div>
-                  ) : null}
-
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2 text-[10.5px] font-bold uppercase tracking-wide">
-                      <span
-                        className={
-                          article.category === "record" || article.priority >= 4
-                            ? "text-[#DC2626] dark:text-[#EF4444]"
-                            : article.category === "report"
-                              ? "text-[#15803D] dark:text-[#10B981]"
-                              : "text-[#475569] dark:text-[#94A3B8]"
-                        }
-                      >
-                        {CATEGORY_LABEL[article.category] ?? article.category}
-                      </span>
-                      {article.priority >= 4 && (
-                        <span className="text-[#DC2626] dark:text-[#EF4444]">· Major</span>
-                      )}
-                      <span className="font-normal normal-case text-[#64748B] dark:text-[#94A3B8]">
-                        {formatTimeAgo(article.publishedAt)}
-                      </span>
-                    </div>
-
-                    <h2 className="mt-1 text-[14.5px] font-bold leading-snug text-[#111827] dark:text-[#F8FAFC]">
-                      {article.headline}
-                    </h2>
-                    <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[#475569] dark:text-[#CBD5E1]">
-                      {article.summary}
-                    </p>
-                  </div>
-                </button>
-              </li>
+              <NewsCard
+                key={article.id}
+                article={article}
+                timeLabel={formatTimeAgo(article.publishedAt)}
+                onOpen={(id) => onOpenArticle(id)}
+              />
             ))}
-          </ul>
+          </div>
         )}
 
         {hasMore && (

@@ -1,5 +1,5 @@
-const SHELL_CACHE = "krikbuzz-shell-v1";
-const DATA_CACHE = "krikbuzz-data-v1";
+const SHELL_CACHE = "krikbuzz-shell-v2";
+const DATA_CACHE = "krikbuzz-data-v2";
 const SHELL_ASSETS = ["/", "/index.html", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
@@ -26,6 +26,59 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+// Handle server-sent Web Push payloads for wickets / milestones when app is closed.
+self.addEventListener("push", (event) => {
+  let payload = {
+    title: "Krikbuzz Live",
+    body: "Match update available.",
+    tag: "krikbuzz-update",
+    url: "/matches/demo/live",
+  };
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      payload = {
+        title: parsed.title || payload.title,
+        body: parsed.body || payload.body,
+        tag: parsed.tag || payload.tag,
+        url: parsed.url || payload.url,
+      };
+    } catch {
+      payload.body = event.data.text() || payload.body;
+    }
+  }
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: "/icon.svg",
+      badge: "/icon.svg",
+      tag: payload.tag,
+      renotify: true,
+      data: { url: payload.url },
+    }),
+  );
+});
+
+// Clicking a wicket notification focuses an existing tab or opens the live match.
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const targetUrl = event.notification.data?.url || "/matches/demo/live";
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if ("focus" in client) {
+          client.focus();
+          if ("navigate" in client && client.url !== targetUrl) {
+            return client.navigate(targetUrl).catch(() => client);
+          }
+          return client;
+        }
+      }
+      return self.clients.openWindow(targetUrl);
+    }),
+  );
+});
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
@@ -34,10 +87,12 @@ self.addEventListener("fetch", (event) => {
   if (url.protocol !== "http:" && url.protocol !== "https:") return;
   if (url.pathname.startsWith("/ws")) return;
 
-  // Network-first for live scorecard/match APIs so offline users still see the last known scorecard.
+  // Network-first for live scorecard, commentary balls, reports, and team catalog
+  // so offline users can still inspect the full last-synced scorecard.
   if (
     url.pathname === "/api/matches" ||
-    /^\/api\/matches\/[^/]+\/(stats|report|summaries)$/.test(url.pathname)
+    url.pathname === "/api/teams" ||
+    /^\/api\/matches\/[^/]+\/(stats|report|summaries|balls)$/.test(url.pathname)
   ) {
     event.respondWith(
       fetch(request)
@@ -53,7 +108,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Never cache mutating/authenticated or chat API routes.
+  // Never cache mutating/authenticated, chat, or ask API routes.
   if (url.pathname.startsWith("/api/")) return;
 
   // App shell navigation: network-first, fallback to cached index.html offline.

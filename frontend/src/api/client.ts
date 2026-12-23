@@ -115,6 +115,10 @@ export const api = {
     apiFetch<TeamDetailsPayload>(
       `/api/standings/teams/${encodeURIComponent(code)}${seasonId ? `?seasonId=${encodeURIComponent(seasonId)}` : ""}`,
     ),
+  getPlayerProfile: (playerId: string) =>
+    apiFetch<import("../types").PlayerProfilePayload>(
+      `/api/players/${encodeURIComponent(playerId)}`,
+    ),
   getBallsSince: (matchId: string, since = 0) =>
     apiFetch<{ balls: BallEvent[] }>(`/api/matches/${matchId}/balls?since=${since}`),
   getCurrentMatchBalls: (matchId: string) =>
@@ -138,6 +142,31 @@ export const api = {
       { method: "POST", body: JSON.stringify(payload) },
       token,
     ),
+  getDynamicPredictions: (matchId: string, token?: string | null, favTeams?: string[]) => {
+    const qs = favTeams && favTeams.length > 0 ? `?favTeams=${encodeURIComponent(favTeams.join(","))}` : "";
+    return apiFetch<{
+      active: import("../types").DynamicPredictionView[];
+      recentSettled: import("../types").DynamicPredictionView[];
+      stats: import("../types").UserPredictionStatsView | null;
+      matchStatus: string;
+    }>(`/api/matches/${matchId}/predictions/dynamic${qs}`, {}, token ?? undefined);
+  },
+  submitDynamicPrediction: (
+    matchId: string,
+    predictionId: string,
+    optionKey: string,
+    token: string,
+  ) =>
+    apiFetch<{ prediction: import("../types").DynamicPredictionView }>(
+      `/api/matches/${matchId}/predictions/dynamic/${encodeURIComponent(predictionId)}/submit`,
+      { method: "POST", body: JSON.stringify({ optionKey }) },
+      token,
+    ),
+  getDynamicLeaderboards: (matchId: string, scope: import("../types").LeaderboardScope) =>
+    apiFetch<{
+      scope: import("../types").LeaderboardScope;
+      leaderboard: import("../types").DynamicLeaderboardEntry[];
+    }>(`/api/matches/${matchId}/predictions/leaderboards?scope=${encodeURIComponent(scope)}`),
   getChatHistory: (matchId: string) =>
     apiFetch<{ messages: ChatMessage[] }>(`/api/matches/${matchId}/chat?limit=60`),
   sendChat: (matchId: string, text: string, token: string) =>

@@ -10,6 +10,7 @@ import { chatRouter } from "./routes/chat";
 import { healthRouter } from "./routes/health";
 import { matchesRouter } from "./routes/matches";
 import { newsRouter } from "./routes/news";
+import { playersRouter } from "./routes/players";
 import { predictionsRouter } from "./routes/predictions";
 import { standingsRouter } from "./routes/standings";
 import { loadTeamsOverridesFromDb } from "./services/adminControls";
@@ -23,6 +24,11 @@ import {
   processMatchCompletedNews,
 } from "./services/newsService";
 import { generateAndStorePostMatchReport } from "./services/postMatchService";
+import {
+  ensurePredictionTemplatesSeeded,
+  processBallForDynamicPredictions,
+  settleMatchEndDynamicPredictions,
+} from "./services/dynamicPredictions";
 import { scoreCompletedOver } from "./services/predictions";
 import { startDemoSimulator, stopDemoSimulator } from "./services/simulator";
 import {
@@ -44,6 +50,7 @@ app.get("/api/teams", (_req, res) => {
   res.json({ teams: listInternationalTeams() });
 });
 app.use("/api/news", newsRouter);
+app.use("/api/players", playersRouter);
 app.use("/api/standings", standingsRouter);
 app.use("/api/matches", matchesRouter);
 app.use("/api/matches", predictionsRouter);
@@ -113,6 +120,10 @@ registerMatchEngineHooks({
     void processBallForNews(ball).catch((err) => {
       console.error("[news] error:", err instanceof Error ? err.message : err);
     });
+    // Async non-blocking dynamic prediction lock / settle / generation pipeline.
+    void processBallForDynamicPredictions(ball).catch((err) => {
+      console.error("[dynamic-predictions] error:", err instanceof Error ? err.message : err);
+    });
   },
   onOverCompleted: async (payload) => {
     const scored = await scoreCompletedOver(payload);
@@ -137,6 +148,25 @@ registerMatchEngineHooks({
       broadcast: true,
     });
     if (report) {
+      const mText = report.result.margin ?? "";
+      const marginMatch = mText.match(/(\d+)\s+(wicket|run)/i);
+      const marginType = marginMatch
+        ? marginMatch[2].toLowerCase() === "wicket"
+          ? "wickets"
+          : "runs"
+        : report.result.winner
+          ? null
+          : "tie";
+      const marginValue = marginMatch ? Number(marginMatch[1]) : null;
+      await settleMatchEndDynamicPredictions({
+        matchId: payload.matchId,
+        loopCount: payload.loopCount,
+        winner: report.result.winner,
+        marginType,
+        marginValue,
+      }).catch((err) => {
+        console.error("[dynamic-predictions] match settle error:", err instanceof Error ? err.message : err);
+      });
       await processMatchCompletedNews(report);
       // Idempotently update team standings & broadcast live `standings_updated` event.
       const matchKey = report.archiveMatchId ?? `${payload.matchId}-cycle-${payload.loopCount}`;
@@ -176,6 +206,9 @@ server.listen(env.port, () => {
     startDemoSimulator(env.simulatorIntervalMs);
   }
   if (pool) {
+    void ensurePredictionTemplatesSeeded().catch((err) => {
+      console.warn("[dynamic-predictions] template seed skipped:", err instanceof Error ? err.message : err);
+    });
     void loadTeamsOverridesFromDb().catch((err) => {
       console.warn("[teams] override load skipped:", err instanceof Error ? err.message : err);
     });

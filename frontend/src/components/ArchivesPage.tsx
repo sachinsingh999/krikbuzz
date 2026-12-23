@@ -46,7 +46,7 @@ export function ArchivesPage({ allMatches, loading, onOpenMatch }: ArchivesPageP
   }, [completed, teamFilter, search]);
 
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-0 divide-y divide-[#D5DAE0] dark:divide-[#30363D] sm:space-y-1.5 sm:divide-y-0">
       {/* Header & Filters */}
       <section className="editorial-card overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] px-5 py-3.5 dark:border-[#30363D]">

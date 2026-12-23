@@ -4,36 +4,51 @@ import { broadcastToMatch } from "../ws/hub";
 import { generateAiText, getActiveAiProvider } from "./ai";
 
 export function buildFallbackCommentary(ball: BallEvent): string {
-  const score = `${ball.score.runs}/${ball.score.wickets} (${ball.score.overs})`;
-
   if (ball.isWicket) {
     const how = ball.wicketType ?? "out";
-    return `WICKET! ${ball.bowler} gets ${ball.batter} (${how}) — ${score}.`;
+    return `OUT! ${how}.`;
   }
   if (ball.extraType === "wide") {
-    return `Wide ball from ${ball.bowler}, ${ball.totalRuns} extra run(s) — ${score}.`;
+    return `Wide, ${ball.totalRuns} extra${ball.totalRuns === 1 ? "" : "s"}.`;
   }
   if (ball.extraType === "noball") {
-    return `No-ball by ${ball.bowler}! ${ball.totalRuns} run(s) added — ${score}.`;
+    return `No ball, ${ball.totalRuns} run${ball.totalRuns === 1 ? "" : "s"}.`;
   }
   if (ball.extraType === "bye" || ball.extraType === "legbye") {
-    return `${ball.extras} ${ball.extraType}(s) taken off ${ball.bowler} — ${score}.`;
+    const label = ball.extraType === "legbye" ? "leg bye" : "bye";
+    return `${ball.extras} ${label}${ball.extras === 1 ? "" : "s"}.`;
   }
   if (ball.runsOffBat === 6) {
-    return `SIX! ${ball.batter} launches ${ball.bowler} over the ropes — ${score}.`;
+    return `SIX! Launched over the ropes.`;
   }
   if (ball.runsOffBat === 4) {
-    return `FOUR! ${ball.batter} finds the boundary off ${ball.bowler} — ${score}.`;
+    return `FOUR! Finds the boundary.`;
   }
   if (ball.runsOffBat === 0) {
-    return `Dot ball — ${ball.bowler} keeps ${ball.batter} quiet at ${score}.`;
+    return `no run.`;
   }
-  return `${ball.runsOffBat} run${ball.runsOffBat === 1 ? "" : "s"} by ${ball.batter} off ${ball.bowler} — ${score}.`;
+  return `${ball.runsOffBat} run${ball.runsOffBat === 1 ? "" : "s"}.`;
 }
 
-function sanitizeOneLine(text: string): string {
+function sanitizeOneLine(text: string, ball: BallEvent): string {
   const firstLine = text.split(/\r?\n/)[0] ?? "";
-  return firstLine.replace(/^["'`]+|["'`]+$/g, "").replace(/\s+/g, " ").trim().slice(0, 180);
+  let cleaned = firstLine
+    .replace(/^["'`]+|["'`]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  // Strip accidental "Bowler to Batter," prefix if the model still includes it
+  const prefixRe = new RegExp(
+    `^${escapeRegex(ball.bowler)}\\s+to\\s+${escapeRegex(ball.batter)}[,:\\-\\s]+`,
+    "i",
+  );
+  cleaned = cleaned.replace(prefixRe, "").trim();
+
+  return cleaned.slice(0, 200);
+}
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 /**
@@ -60,17 +75,17 @@ export async function generateAndBroadcastCommentary(ball: BallEvent): Promise<s
   let commentary: string | null = null;
   if (getActiveAiProvider()) {
     const raw = await generateAiText(
-      `Ball facts JSON:\n${JSON.stringify(ballFacts)}\n\nWrite exactly one energetic cricket commentary line (max 18 words).`,
+      `Ball facts JSON:\n${JSON.stringify(ballFacts)}\n\nWrite one vivid, natural live cricket commentary sentence (8–18 words) reacting to this exact delivery. Mention what happened clearly without repeating the score, over number, or "${ball.bowler} to ${ball.batter}" prefix. Vary your phrasing.`,
       {
         system:
-          "You are a live cricket commentator. Use ONLY the facts in the provided ball JSON. Never invent player history, career stats, stadium details, shot locations not implied, weather, or earlier balls. Output a single plain-text line only.",
-        temperature: 0.4,
-        maxTokens: 60,
-        timeoutMs: 6000,
+          "You are an engaging live international cricket commentator (like Cricbuzz/ESPNcricinfo). Describe ONLY what is directly supported by the ball JSON. Do NOT invent specific fielders, ball speeds, stadium names, weather, injuries, career records, or previous deliveries. Output a single crisp plain-text line with no quotes, no score, and no over number.",
+        temperature: 0.65,
+        maxTokens: 90,
+        timeoutMs: 2500,
       },
     );
     if (raw) {
-      const cleaned = sanitizeOneLine(raw);
+      const cleaned = sanitizeOneLine(raw, ball);
       if (cleaned.length >= 8) {
         commentary = cleaned;
       }
