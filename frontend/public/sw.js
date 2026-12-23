@@ -1,5 +1,5 @@
-const SHELL_CACHE = "krikbuzz-shell-v2";
-const DATA_CACHE = "krikbuzz-data-v2";
+const SHELL_CACHE = "krikbuzz-shell-v3";
+const DATA_CACHE = "krikbuzz-data-v3";
 const SHELL_ASSETS = ["/", "/index.html", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
@@ -103,7 +103,7 @@ self.addEventListener("fetch", (event) => {
           }
           return res;
         })
-        .catch(() => caches.match(request)),
+        .catch(async () => (await caches.match(request)) || Response.error()),
     );
     return;
   }
@@ -122,23 +122,26 @@ self.addEventListener("fetch", (event) => {
           }
           return res;
         })
-        .catch(() => caches.match("/index.html")),
+        .catch(async () => (await caches.match("/index.html")) || Response.error()),
     );
     return;
   }
+
+  // Let cross-origin assets (player photos, fonts, etc.) bypass the SW cache handler.
+  if (url.origin !== self.location.origin) return;
 
   // Static assets: stale-while-revalidate.
   event.respondWith(
     caches.match(request).then((cached) => {
       const networkFetch = fetch(request)
         .then((res) => {
-          if (res.ok && url.origin === self.location.origin) {
+          if (res.ok) {
             const copy = res.clone();
             caches.open(SHELL_CACHE).then((cache) => cache.put(request, copy));
           }
           return res;
         })
-        .catch(() => cached);
+        .catch(() => cached || Response.error());
       return cached || networkFetch;
     }),
   );

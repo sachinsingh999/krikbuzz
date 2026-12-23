@@ -5,12 +5,13 @@
   "description": "Krikbuzz Live API server and WebSocket hub",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "tsc",
+    "build": "tsc && node -e \"const fs=require('node:fs');fs.mkdirSync('dist/db',{recursive:true});fs.copyFileSync('src/db/schema.sql','dist/db/schema.sql')\"",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test src/services/__tests__/*.test.ts",
     "test:contract": "tsx src/scripts/contractTest.ts",
-    "db:setup": "tsx src/db/migrate.ts"
+    "db:setup": "tsx src/db/migrate.ts",
+    "db:setup:prod": "node dist/db/migrate.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

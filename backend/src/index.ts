@@ -38,8 +38,30 @@ import {
 import { attachWebSocketHub, broadcastToMatch, closeWebSocketHub } from "./ws/hub";
 
 const app = express();
+app.set("trust proxy", 1);
 
-app.use(cors({ origin: env.corsOrigin, credentials: true }));
+const allowedOrigins = env.corsOrigin
+  .split(",")
+  .map((o) => o.trim().replace(/\/+$/, ""))
+  .filter(Boolean);
+
+if (env.nodeEnv === "production" && env.jwtSecret === "dev-only-secret-change-me") {
+  console.warn("[security] WARNING: JWT_SECRET is using the default dev value in production!");
+}
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin) return callback(null, true);
+      const normalized = origin.replace(/\/+$/, "");
+      if (allowedOrigins.includes("*") || allowedOrigins.includes(normalized)) {
+        return callback(null, true);
+      }
+      return callback(new Error(`Origin ${origin} not allowed by CORS`));
+    },
+    credentials: true,
+  }),
+);
 app.use(express.json());
 
 // Required contract routes

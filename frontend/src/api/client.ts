@@ -19,10 +19,15 @@ import type {
   User,
 } from "../types";
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "";
-const WS_BASE_URL =
-  import.meta.env.VITE_WS_BASE_URL ??
-  `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.host}`;
+const RAW_API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? "").trim().replace(/\/+$/, "");
+const RAW_WS_BASE_URL = (import.meta.env.VITE_WS_BASE_URL ?? "").trim().replace(/\/+$/, "");
+
+const API_BASE_URL = RAW_API_BASE_URL;
+const WS_BASE_URL = RAW_WS_BASE_URL
+  ? RAW_WS_BASE_URL
+  : API_BASE_URL
+    ? API_BASE_URL.replace(/^http/, "ws")
+    : `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.host}`;
 
 export class ApiError extends Error {
   constructor(
