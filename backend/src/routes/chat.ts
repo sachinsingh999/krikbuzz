@@ -108,14 +108,17 @@ chatRouter.post(
     }
 
     try {
-      const match = await getMatchState(matchId);
+      // Run match lookup & moderation in parallel so chat latency stays minimal.
+      const [match, moderation] = await Promise.all([
+        getMatchState(matchId),
+        moderateChatMessage(parsed.data.text),
+      ]);
       if (!match) {
         res.status(404).json({ error: "Match not found" });
         return;
       }
 
       // 2. Moderation check (deterministic rules + optional LLM classifier) -> HTTP 422.
-      const moderation = await moderateChatMessage(parsed.data.text);
       if (!moderation.allowed) {
         res.status(422).json({
           error: "Message blocked by moderation",

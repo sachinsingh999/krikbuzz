@@ -34,6 +34,7 @@ newsRouter.get("/", async (req, res, next) => {
 newsRouter.get("/records", async (_req, res, next) => {
   try {
     const records = await getHistoricalRecordsOverview();
+    res.setHeader("Cache-Control", "public, max-age=30, stale-while-revalidate=60");
     res.json({ records });
   } catch (err) {
     next(err);

@@ -60,13 +60,26 @@ export function checkDeterministicModeration(text: string): ModerationResult {
   return { allowed: true, source: "clean" };
 }
 
+// Safe single-word/cheer reactions already cleared by deterministic rules above (skip slow LLM roundtrip).
+const SAFE_FAST_PATH = new Set([
+  "a", "hi", "hey", "hello", "yo", "yes", "no", "ok", "okay", "gg", "wp", "nice", "wow",
+  "four", "six", "wicket", "out", "dot", "wide", "great over", "what a shot", "what a ball",
+  "well played", "well bowled", "lets go", "let's go", "come on", "brilliant", "superb", "boom",
+]);
+
+function isSafeFastPath(text: string): boolean {
+  const cleaned = text.toLowerCase().replace(/[!?.]+$/g, "").replace(/\s+/g, " ").trim();
+  if (cleaned.length <= 1) return true;
+  return SAFE_FAST_PATH.has(cleaned);
+}
+
 export async function moderateChatMessage(text: string): Promise<ModerationResult> {
   const ruleResult = checkDeterministicModeration(text);
   if (!ruleResult.allowed) {
     return ruleResult;
   }
 
-  if (!getActiveAiProvider()) {
+  if (isSafeFastPath(text) || !getActiveAiProvider()) {
     return ruleResult;
   }
 
@@ -76,9 +89,9 @@ export async function moderateChatMessage(text: string): Promise<ModerationResul
       system:
         "You are a strict but fair sports-chat moderator. Flag harassment, hate speech, slurs, profanity, threats, sexual abuse, or personal attacks as abusive=true. Allow normal cricket excitement and fair criticism like 'bad shot', 'what a yorker', 'bumrah destroyed the stumps', or 'india will chase this'.",
       temperature: 0,
-      maxTokens: 80,
+      maxTokens: 60,
       jsonMode: true,
-      timeoutMs: 5000,
+      timeoutMs: 1200,
     },
   );
 

@@ -242,10 +242,13 @@ export function AuthModal({
           {/* Top Content */}
           <div className="relative z-10 pr-6">
             <div>
-              <span className="block text-[30px] font-black leading-none tracking-tight text-white">
-                krik<span className="font-extrabold text-[#EF4444]">buzz</span>
-              </span>
-              <span className="mt-2 inline-block rounded-[4px] bg-[#991B1B]/85 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.14em] text-white">
+              <img
+                src="/krikbuzz-logo-dark.png"
+                alt="Krikbuzz"
+                className="h-10 w-auto select-none"
+                draggable={false}
+              />
+              <span className="mt-2.5 inline-block rounded-[4px] bg-[#991B1B]/85 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.14em] text-white">
                 Live Access
               </span>
             </div>
@@ -313,9 +316,18 @@ export function AuthModal({
 
           {/* Mobile-only brand mark */}
           <div className="mb-4 flex items-center gap-2 md:hidden">
-            <span className="text-[22px] font-black leading-none tracking-tight text-[#111827] dark:text-white">
-              krik<span className="font-extrabold text-[#DC2626] dark:text-[#EF4444]">buzz</span>
-            </span>
+            <img
+              src="/krikbuzz-logo-light.png"
+              alt="Krikbuzz"
+              className="h-7 w-auto select-none dark:hidden"
+              draggable={false}
+            />
+            <img
+              src="/krikbuzz-logo-dark.png"
+              alt="Krikbuzz"
+              className="hidden h-7 w-auto select-none dark:block"
+              draggable={false}
+            />
             <span className="rounded-[4px] bg-[#DC2626] px-2 py-0.5 text-[9.5px] font-bold uppercase tracking-wider text-white">
               Live Access
             </span>

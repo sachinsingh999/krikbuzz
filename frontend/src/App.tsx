@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   Archive,
   Bell,
   BellOff,
   Download,
   Home,
+  Lock,
   LogOut,
   Menu,
   Moon,
@@ -18,28 +19,74 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { api, ApiError } from "./api/client";
-import { AdminDashboard, type AdminSection } from "./components/AdminDashboard";
-import { AskTab } from "./components/AskTab";
-import { ArchivesPage } from "./components/ArchivesPage";
+import { api, ApiError, invalidateApiCache } from "./api/client";
+import type { AdminSection } from "./components/AdminDashboard";
 import { AuthModal } from "./components/AuthModal";
-import { ChatTab } from "./components/ChatTab";
-import { LeaderboardTab } from "./components/LeaderboardTab";
 import { LandingPage } from "./components/LandingPage";
 import { LiveCardView } from "./components/LiveCardView";
-import { GraphsTab } from "./components/GraphsTab";
 import { InfoTab, OversTab, SquadsTab } from "./components/MatchTabsExtras";
-import { NewsPage } from "./components/NewsPage";
 import { registerTeamsCatalog } from "./components/playerMeta";
-import { PredictTab } from "./components/PredictTab";
 import { PlayerNavProvider } from "./components/PlayerNavContext";
-import { PlayerProfilePage } from "./components/PlayerProfilePage";
-import { PostMatchSummary } from "./components/PostMatchSummary";
-import { ScorecardTab } from "./components/ScorecardTab";
-import { StandingsPage } from "./components/StandingsPage";
-import { SummaryTab } from "./components/SummaryTab";
 import { TeamFlag } from "./components/TeamAssets";
 import { useMatchSocket } from "./hooks/useMatchSocket";
+
+// Route- & tab-level code splitting so initial load stays fast and small.
+const AdminDashboard = lazy(() =>
+  import("./components/AdminDashboard").then((m) => ({ default: m.AdminDashboard })),
+);
+const ArchivesPage = lazy(() =>
+  import("./components/ArchivesPage").then((m) => ({ default: m.ArchivesPage })),
+);
+const AskTab = lazy(() =>
+  import("./components/AskTab").then((m) => ({ default: m.AskTab })),
+);
+const ChatTab = lazy(() =>
+  import("./components/ChatTab").then((m) => ({ default: m.ChatTab })),
+);
+const GraphsTab = lazy(() =>
+  import("./components/GraphsTab").then((m) => ({ default: m.GraphsTab })),
+);
+const LeaderboardTab = lazy(() =>
+  import("./components/LeaderboardTab").then((m) => ({ default: m.LeaderboardTab })),
+);
+const NewsPage = lazy(() =>
+  import("./components/NewsPage").then((m) => ({ default: m.NewsPage })),
+);
+const PlayerProfilePage = lazy(() =>
+  import("./components/PlayerProfilePage").then((m) => ({ default: m.PlayerProfilePage })),
+);
+const PostMatchSummary = lazy(() =>
+  import("./components/PostMatchSummary").then((m) => ({ default: m.PostMatchSummary })),
+);
+const PredictTab = lazy(() =>
+  import("./components/PredictTab").then((m) => ({ default: m.PredictTab })),
+);
+const ScorecardTab = lazy(() =>
+  import("./components/ScorecardTab").then((m) => ({ default: m.ScorecardTab })),
+);
+const StandingsPage = lazy(() =>
+  import("./components/StandingsPage").then((m) => ({ default: m.StandingsPage })),
+);
+const SummaryTab = lazy(() =>
+  import("./components/SummaryTab").then((m) => ({ default: m.SummaryTab })),
+);
+
+function SectionSkeleton({ compact = false }: { compact?: boolean }) {
+  return (
+    <div aria-busy="true" className="editorial-card space-y-2.5 p-4">
+      <div className="h-4 w-1/3 animate-pulse bg-slate-200 dark:bg-[#21262D]" />
+      <div
+        className={`${compact ? "h-24" : "h-48"} w-full animate-pulse bg-slate-200/80 dark:bg-[#21262D]/80`}
+      />
+      {!compact && (
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="h-24 animate-pulse bg-slate-200/70 dark:bg-[#21262D]/70" />
+          <div className="h-24 animate-pulse bg-slate-200/70 dark:bg-[#21262D]/70" />
+        </div>
+      )}
+    </div>
+  );
+}
 import type {
   BallEvent,
   ChatMessage,
@@ -367,15 +414,15 @@ export default function App() {
           if (reg?.showNotification) {
             await reg.showNotification(title, {
               body,
-              icon: "/icon.svg",
-              badge: "/icon.svg",
+              icon: "/favicon.png",
+              badge: "/favicon.png",
               tag,
               data: { url },
             });
             return;
           }
         }
-        const n = new Notification(title, { body, icon: "/icon.svg", tag });
+        const n = new Notification(title, { body, icon: "/favicon.png", tag });
         n.onclick = () => window.focus();
       } catch {
         // Ignore environments blocking Notification constructor
@@ -440,6 +487,8 @@ export default function App() {
   };
 
   const statsRefreshTimer = useRef<number | null>(null);
+  const appliedStatsSeqRef = useRef<number>(0);
+  const ballsRefMaxSeq = useRef<number>(0);
   const matchesDrawerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -463,16 +512,40 @@ export default function App() {
   const refreshStats = useCallback(() => {
     if (statsRefreshTimer.current) window.clearTimeout(statsRefreshTimer.current);
     statsRefreshTimer.current = window.setTimeout(() => {
-      api.getStats(MATCH_ID).then(setStats).catch(() => {});
       api
-        .getMatches()
+        .getStats(MATCH_ID, { force: true })
+        .then((fresh) => {
+          setStats((prev) => {
+            if (!prev || prev.loopCount !== fresh.loopCount) return fresh;
+            const prevInn = prev.innings.find((i) => i.innings === prev.currentInnings);
+            const freshInn = fresh.innings.find((i) => i.innings === fresh.currentInnings);
+            if (
+              prev.currentInnings === fresh.currentInnings &&
+              prevInn &&
+              freshInn &&
+              freshInn.legalBalls < prevInn.legalBalls
+            ) {
+              return prev;
+            }
+            return fresh;
+          });
+        })
+        .catch(() => {});
+      api
+        .getMatches({ force: true })
         .then((mRes) => {
           setAllMatches(mRes.matches);
           const found = mRes.matches.find((m) => m.id === MATCH_ID) ?? mRes.matches[0] ?? null;
-          setMatch(found);
+          setMatch((prev) => {
+            if (!prev || !found) return found;
+            if ((found.lastSeq ?? 0) < (prev.lastSeq ?? 0) && found.loopCount === prev.loopCount) {
+              return prev;
+            }
+            return found;
+          });
         })
         .catch(() => {});
-    }, 300);
+    }, 100);
   }, []);
 
   useEffect(() => {
@@ -494,41 +567,24 @@ export default function App() {
   }, [token]);
 
   useEffect(() => {
+    let active = true;
     setLoading(true);
     setLoadError(null);
+
+    // Phase 1 (critical path): load only what's needed to paint the live scoreboard fast.
     Promise.all([
       api.getMatches(),
-      api.getLeaderboard(MATCH_ID),
-      api.getChatHistory(MATCH_ID),
       api.getStats(MATCH_ID),
-      api.getSummaries(MATCH_ID),
       api.getCurrentMatchBalls(MATCH_ID),
       api.getTeams().catch(() => ({ teams: [] })),
-      api.getUpcomingFixtures(MATCH_ID).catch(() => ({ fixtures: [] })),
-      api.getNews({ page: 1, limit: 100 }).catch(() => ({ articles: [] })),
     ])
-      .then(([mRes, lbRes, cRes, stRes, sumRes, bRes, teamsRes, upRes, newsRes]) => {
+      .then(([mRes, stRes, bRes, teamsRes]) => {
+        if (!active) return;
         if (teamsRes.teams.length > 0) registerTeamsCatalog(teamsRes.teams);
-        setUpcomingFixtures(upRes.fixtures);
-        if (upRes.fixtures.length === 0) {
-          window.setTimeout(() => {
-            api.getUpcomingFixtures(MATCH_ID).then((r) => setUpcomingFixtures(r.fixtures)).catch(() => {});
-          }, 1500);
-        }
-        if (newsRes.articles.length > 0) {
-          setLiveNewsArticles((prev) => {
-            const seen = new Set(prev.map((a) => a.id));
-            return [...prev, ...newsRes.articles.filter((a) => !seen.has(a.id))].slice(0, 100);
-          });
-          appendNews(newsRes.articles.map(articleToFeedItem));
-        }
         setAllMatches(mRes.matches);
         const found = mRes.matches.find((m) => m.id === MATCH_ID) ?? mRes.matches[0] ?? null;
         setMatch(found);
-        setLeaderboard(lbRes.leaderboard);
-        setMessages(cRes.messages);
         setStats(stRes);
-        setSummaries(sumRes.summaries);
         try {
           const savedAt = Date.now();
           localStorage.setItem(
@@ -541,6 +597,7 @@ export default function App() {
         }
         if (bRes.balls.length > 0) {
           const sorted = [...bRes.balls].sort((a, b) => b.seq - a.seq);
+          ballsRefMaxSeq.current = Math.max(ballsRefMaxSeq.current, sorted[0].seq);
           setBalls((prev) => {
             const seen = new Set(prev.map((p) => p.seq));
             const merged = [...prev];
@@ -551,9 +608,11 @@ export default function App() {
             return merged.slice(0, 320);
           });
           localStorage.setItem(`krikbuzz:lastSeq:${MATCH_ID}`, String(sorted[0].seq));
+          appliedStatsSeqRef.current = Math.max(appliedStatsSeqRef.current, sorted[0].seq);
         }
       })
       .catch((err) => {
+        if (!active) return;
         try {
           const cached = localStorage.getItem(OFFLINE_CACHE_KEY);
           if (cached) {
@@ -570,8 +629,58 @@ export default function App() {
         }
         setLoadError(err instanceof Error ? err.message : "Could not load match data");
       })
-      .finally(() => setLoading(false));
-  }, []);
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    // Phase 2 (non-blocking background hydration): secondary feeds don't delay first paint.
+    const hydrateTimer = window.setTimeout(() => {
+      if (!active) return;
+      api
+        .getUpcomingFixtures(MATCH_ID)
+        .then((upRes) => {
+          if (!active) return;
+          setUpcomingFixtures(upRes.fixtures);
+          if (upRes.fixtures.length === 0) {
+            window.setTimeout(() => {
+              api
+                .getUpcomingFixtures(MATCH_ID)
+                .then((r) => active && setUpcomingFixtures(r.fixtures))
+                .catch(() => {});
+            }, 1500);
+          }
+        })
+        .catch(() => {});
+      api
+        .getNews({ page: 1, limit: 30 })
+        .then((newsRes) => {
+          if (!active || newsRes.articles.length === 0) return;
+          setLiveNewsArticles((prev) => {
+            const seen = new Set(prev.map((a) => a.id));
+            return [...prev, ...newsRes.articles.filter((a) => !seen.has(a.id))].slice(0, 100);
+          });
+          appendNews(newsRes.articles.map(articleToFeedItem));
+        })
+        .catch(() => {});
+      api
+        .getLeaderboard(MATCH_ID)
+        .then((r) => active && setLeaderboard(r.leaderboard))
+        .catch(() => {});
+      api
+        .getChatHistory(MATCH_ID)
+        .then((r) => active && setMessages(r.messages))
+        .catch(() => {});
+      api
+        .getSummaries(MATCH_ID)
+        .then((r) => active && setSummaries(r.summaries))
+        .catch(() => {});
+    }, 120);
+
+    return () => {
+      active = false;
+      window.clearTimeout(hydrateTimer);
+    };
+  }, [appendNews]);
 
   useEffect(() => {
     if (!token || !user) return;
@@ -658,6 +767,28 @@ export default function App() {
           void pushSystemNotification(title, body, `wicket-${ball.seq}`, `/matches/${MATCH_ID}/live`);
         }
       }
+      const prevTopSeq = ballsRefMaxSeq.current;
+      if (ball.seq > prevTopSeq) ballsRefMaxSeq.current = ball.seq;
+      if (!isCatchUp && prevTopSeq > 0 && ball.seq > prevTopSeq + 1) {
+        // Fill any sequence gap silently (e.g. if another instance wrote a delivery between frames).
+        api
+          .getBallsSince(MATCH_ID, prevTopSeq)
+          .then((res) => {
+            if (res.balls.length === 0) return;
+            setBalls((prev) => {
+              const seen = new Set(prev.map((p) => p.seq));
+              const additions = res.balls.filter(
+                (b) => !seen.has(b.seq) && b.loopCount === ball.loopCount,
+              );
+              if (additions.length === 0) return prev;
+              const merged = [...prev, ...additions];
+              merged.sort((a, b) => b.seq - a.seq);
+              return merged.slice(0, 320);
+            });
+          })
+          .catch(() => {});
+      }
+
       setBalls((prev) => {
         const existingIdx = prev.findIndex((b) => b.seq === ball.seq);
         if (existingIdx !== -1) {
@@ -674,6 +805,125 @@ export default function App() {
         next.sort((a, b) => b.seq - a.seq);
         return next.slice(0, 320);
       });
+
+      // Sync top scoreboard & batter/bowler rows on the EXACT same frame as commentary/This Over.
+      if (!isCatchUp && ball.seq > appliedStatsSeqRef.current) {
+        appliedStatsSeqRef.current = ball.seq;
+        const [ovStr, bStr] = (ball.score.overs ?? "0.0").split(".");
+        const ballLegalTotal = Math.max(0, (Number(ovStr) || 0) * 6 + (Number(bStr) || 0));
+
+        setMatch((prev) => {
+          if (!prev) return prev;
+          if (prev.loopCount && ball.loopCount && ball.loopCount < prev.loopCount) return prev;
+          if ((prev.lastSeq ?? 0) >= ball.seq && prev.loopCount === ball.loopCount) return prev;
+          return {
+            ...prev,
+            innings: ball.innings,
+            runs: ball.score.runs,
+            wickets: ball.score.wickets,
+            overs: ball.score.overs,
+            runRate: ball.score.runRate,
+            lastSeq: ball.seq,
+            loopCount: ball.loopCount ?? prev.loopCount,
+          };
+        });
+
+        setStats((prev) => {
+          if (!prev || (ball.loopCount && prev.loopCount !== ball.loopCount)) return prev;
+          const idx = prev.innings.findIndex((i) => i.innings === ball.innings);
+          if (idx === -1) return prev;
+          const inn = prev.innings[idx];
+          if (ballLegalTotal < inn.legalBalls) return prev;
+
+          const batBallInc = ball.extraType === "wide" ? 0 : 1;
+          const isBowlerWicket =
+            ball.isWicket &&
+            !["run out", "obstructing the field", "hit the ball twice", "timed out", "retired out"].includes(
+              (ball.wicketType ?? "").toLowerCase(),
+            );
+          const bowlerRunsInc =
+            ball.extraType === "bye" || ball.extraType === "legbye" ? 0 : ball.totalRuns;
+
+          const batters = inn.batters.map((b) => {
+            if (b.name !== ball.batter) return b;
+            const runs = b.runs + ball.runsOffBat;
+            const ballsFaced = b.ballsFaced + batBallInc;
+            return {
+              ...b,
+              runs,
+              ballsFaced,
+              fours: b.fours + (ball.runsOffBat === 4 ? 1 : 0),
+              sixes: b.sixes + (ball.runsOffBat === 6 ? 1 : 0),
+              strikeRate: ballsFaced > 0 ? Number(((runs / ballsFaced) * 100).toFixed(1)) : 0,
+              out: b.out || ball.isWicket,
+              dismissal: ball.isWicket ? (ball.wicketType ?? "out") : b.dismissal,
+            };
+          });
+          if (!batters.some((b) => b.name === ball.batter)) {
+            batters.push({
+              name: ball.batter,
+              runs: ball.runsOffBat,
+              ballsFaced: batBallInc,
+              fours: ball.runsOffBat === 4 ? 1 : 0,
+              sixes: ball.runsOffBat === 6 ? 1 : 0,
+              strikeRate: batBallInc > 0 ? Number(((ball.runsOffBat / batBallInc) * 100).toFixed(1)) : 0,
+              out: ball.isWicket,
+              dismissal: ball.isWicket ? (ball.wicketType ?? "out") : null,
+            });
+          }
+
+          const bowlers = inn.bowlers.map((bw) => {
+            if (bw.name !== ball.bowler) return bw;
+            const legalBalls = bw.legalBalls + (ball.legal ? 1 : 0);
+            const runsConceded = bw.runsConceded + bowlerRunsInc;
+            const wickets = bw.wickets + (isBowlerWicket ? 1 : 0);
+            const overs = `${Math.floor(legalBalls / 6)}.${legalBalls % 6}`;
+            return {
+              ...bw,
+              legalBalls,
+              overs,
+              runsConceded,
+              wickets,
+              economy: legalBalls > 0 ? Number((runsConceded / (legalBalls / 6)).toFixed(2)) : 0,
+              wides: bw.wides + (ball.extraType === "wide" ? 1 : 0),
+              noballs: bw.noballs + (ball.extraType === "noball" ? 1 : 0),
+            };
+          });
+          if (!bowlers.some((bw) => bw.name === ball.bowler)) {
+            const legalBalls = ball.legal ? 1 : 0;
+            bowlers.push({
+              name: ball.bowler,
+              legalBalls,
+              overs: `${Math.floor(legalBalls / 6)}.${legalBalls % 6}`,
+              runsConceded: bowlerRunsInc,
+              wickets: isBowlerWicket ? 1 : 0,
+              economy: legalBalls > 0 ? Number((bowlerRunsInc / (legalBalls / 6)).toFixed(2)) : 0,
+              wides: ball.extraType === "wide" ? 1 : 0,
+              noballs: ball.extraType === "noball" ? 1 : 0,
+            });
+          }
+
+          const updatedInn = {
+            ...inn,
+            runs: ball.score.runs,
+            wickets: ball.score.wickets,
+            legalBalls: ballLegalTotal,
+            overs: ball.score.overs,
+            runRate: ball.score.runRate,
+            batters,
+            bowlers,
+          };
+          const inningsCopy = [...prev.innings];
+          inningsCopy[idx] = updatedInn;
+          return {
+            ...prev,
+            currentInnings: Math.max(prev.currentInnings, ball.innings),
+            totalBallsRecorded: prev.totalBallsRecorded + 1,
+            innings: inningsCopy,
+          };
+        });
+      }
+
       refreshStats();
     },
     onCommentary: (seq, commentary) => {
@@ -732,12 +982,16 @@ export default function App() {
     },
     onMatchStarted: (payload) => {
       // Seamlessly transition live UI to the newly rotated international fixture (zero refresh!)
+      appliedStatsSeqRef.current = payload.seq;
+      ballsRefMaxSeq.current = payload.seq;
       setStats(null);
       setBalls([]);
+      setSummaries([]);
       setMessages([]);
       setLeaderboard([]);
       setPredictions([]);
       setLastScored(null);
+      setDynamicPredTick((n) => n + 1);
       setMatch((prev) => ({
         id: MATCH_ID,
         title: payload.title,
@@ -767,6 +1021,8 @@ export default function App() {
           createdAt: payload.timestamp,
         },
       ]);
+      invalidateApiCache(`/api/matches/${MATCH_ID}`);
+      invalidateApiCache("/api/matches");
       api
         .getUpcomingFixtures(MATCH_ID)
         .then((r) => setUpcomingFixtures(r.fixtures))
@@ -795,10 +1051,12 @@ export default function App() {
       }
     },
     onStandingsUpdated: ({ seasonId, standings }) => {
+      invalidateApiCache("/api/standings");
       setLiveSeasonId(seasonId);
       setLiveStandings(standings);
     },
     onNewsCreated: (article) => {
+      invalidateApiCache("/api/news");
       setLiveNewsArticles((prev) =>
         prev.some((a) => a.id === article.id) ? prev : [article, ...prev].slice(0, 100),
       );
@@ -808,6 +1066,8 @@ export default function App() {
       setDynamicPredTick((n) => n + 1);
     },
     onMatchReset: () => {
+      appliedStatsSeqRef.current = 0;
+      invalidateApiCache(`/api/matches/${MATCH_ID}`);
       setStats(null);
       setMatch((prev) =>
         prev
@@ -1120,9 +1380,12 @@ export default function App() {
                 title="Krikbuzz Home"
                 className="flex shrink-0 items-center text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EF4444]"
               >
-                <span className="text-[20px] font-black leading-none tracking-tight text-white">
-                  krik<span className="font-extrabold text-[#EF4444]">buzz</span>
-                </span>
+                <img
+                  src="/krikbuzz-logo-dark.png"
+                  alt="Krikbuzz"
+                  className="h-7 w-auto select-none sm:h-8"
+                  draggable={false}
+                />
               </button>
 
               <nav aria-label="Top navigation" className="hidden h-full items-stretch gap-5 lg:flex">
@@ -1150,9 +1413,9 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => navigateTab("predict")}
+                  onClick={() => selectMatch(MATCH_ID, "predict")}
                   className={`flex items-center whitespace-nowrap border-b-2 text-[13px] font-medium transition ${
-                    view === "match" && activeTab === "predict"
+                    view === "match" && !isArchiveView && activeTab === "predict"
                       ? "border-[#EF4444] text-white"
                       : "border-transparent text-slate-300 hover:text-white"
                   }`}
@@ -1331,7 +1594,7 @@ export default function App() {
                 {[
                   { label: "Live Scores", active: view === "match" && activeTab === "live", onClick: () => navigateTab("live") },
                   { label: "News", active: view === "news", onClick: () => openNews(null) },
-                  { label: "Predict", active: view === "match" && activeTab === "predict", onClick: () => navigateTab("predict") },
+                  { label: "Predict", active: view === "match" && !isArchiveView && activeTab === "predict", onClick: () => selectMatch(MATCH_ID, "predict") },
                   { label: "Rankings", active: view === "rankings", onClick: () => openRankings() },
                   { label: "Archives", active: view === "archives", onClick: () => openArchives() },
                   { label: "Ask AI", active: view === "match" && activeTab === "ask", onClick: () => navigateTab("ask") },
@@ -1528,15 +1791,17 @@ export default function App() {
       <PlayerNavProvider value={openPlayer}>
       <main className="mx-auto w-full max-w-[1600px] space-y-0 px-0 py-0 pb-20 sm:space-y-1.5 sm:px-2 sm:py-1.5 lg:px-2.5 lg:pb-6">
         {view === "player" && selectedPlayerId ? (
-          <PlayerProfilePage
-            playerId={selectedPlayerId}
-            onBack={() =>
-              window.history.length > 1 ? window.history.back() : selectMatch(selectedMatchId, activeTab)
-            }
-            onOpenPlayer={openPlayer}
-            onOpenMatch={(id, tab) => selectMatch(id, tab ?? "report")}
-            onOpenNews={(articleId) => openNews(articleId)}
-          />
+          <Suspense fallback={<SectionSkeleton />}>
+            <PlayerProfilePage
+              playerId={selectedPlayerId}
+              onBack={() =>
+                window.history.length > 1 ? window.history.back() : selectMatch(selectedMatchId, activeTab)
+              }
+              onOpenPlayer={openPlayer}
+              onOpenMatch={(id, tab) => selectMatch(id, tab ?? "report")}
+              onOpenNews={(articleId) => openNews(articleId)}
+            />
+          </Suspense>
         ) : view === "home" ? (
           <LandingPage
             liveMatch={match}
@@ -1553,38 +1818,49 @@ export default function App() {
             onOpenNews={(articleId) => openNews(articleId ?? null)}
           />
         ) : view === "rankings" ? (
-          <StandingsPage
-            liveStandings={liveStandings}
-            liveSeasonId={liveSeasonId}
-            onOpenMatch={(id, tab) => selectMatch(id, tab ?? "report")}
-          />
+          <Suspense fallback={<SectionSkeleton />}>
+            <StandingsPage
+              liveStandings={liveStandings}
+              liveSeasonId={liveSeasonId}
+              onOpenMatch={(id, tab) => selectMatch(id, tab ?? "report")}
+            />
+          </Suspense>
         ) : view === "admin" ? (
-          <AdminDashboard
-            user={user}
-            token={token}
-            initialSection={adminSection}
-            onSectionChange={(sec) => {
-              setAdminSection(sec);
-              pushUrl(buildRouteUrl("admin", MATCH_ID, "live", null, sec));
-            }}
-            onRequireAuth={() => setAuthModalOpen(true)}
-            onBackHome={goHome}
-            onTeamsUpdated={(list) => registerTeamsCatalog(list)}
-          />
+          <Suspense fallback={<SectionSkeleton />}>
+            <AdminDashboard
+              user={user}
+              token={token}
+              initialSection={adminSection}
+              onSectionChange={(sec) => {
+                setAdminSection(sec);
+                pushUrl(buildRouteUrl("admin", MATCH_ID, "live", null, sec));
+              }}
+              onRequireAuth={() => setAuthModalOpen(true)}
+              onBackHome={goHome}
+              onTeamsUpdated={(list) => {
+                invalidateApiCache("/api/teams");
+                registerTeamsCatalog(list);
+              }}
+            />
+          </Suspense>
         ) : view === "archives" ? (
-          <ArchivesPage
-            allMatches={allMatches}
-            loading={loading}
-            onOpenMatch={(id, tab) => selectMatch(id, tab)}
-          />
+          <Suspense fallback={<SectionSkeleton />}>
+            <ArchivesPage
+              allMatches={allMatches}
+              loading={loading}
+              onOpenMatch={(id, tab) => selectMatch(id, tab)}
+            />
+          </Suspense>
         ) : view === "news" ? (
-          <NewsPage
-            selectedArticleId={selectedArticleId}
-            liveIncoming={liveNewsArticles}
-            onOpenArticle={(id) => openNews(id)}
-            onBackToList={() => openNews(null)}
-            onOpenMatch={(matchId, tab) => selectMatch(matchId, tab ?? "report")}
-          />
+          <Suspense fallback={<SectionSkeleton />}>
+            <NewsPage
+              selectedArticleId={selectedArticleId}
+              liveIncoming={liveNewsArticles}
+              onOpenArticle={(id) => openNews(id)}
+              onBackToList={() => openNews(null)}
+              onOpenMatch={(matchId, tab) => selectMatch(matchId, tab ?? "report")}
+            />
+          </Suspense>
         ) : (
           <>
         {/* Combined Match Hero Scoreboard + Tab Bar Card */}
@@ -1755,6 +2031,9 @@ export default function App() {
                   ) : activeMatch?.status === "paused" ? (
                     <p className="truncate text-[12px] font-semibold text-[#92400E] dark:text-[#F59E0B]">
                       Match temporarily paused
+                      {runsNeeded !== null && ballsLeft !== null
+                        ? ` · ${teamB} need ${runsNeeded} in ${ballsLeft}b`
+                        : ""}
                     </p>
                   ) : runsNeeded !== null && ballsLeft !== null ? (
                     <p className="truncate text-[12px] font-semibold text-[#DC2626] dark:text-[#EF4444]">
@@ -1790,7 +2069,7 @@ export default function App() {
               className={`mt-3.5 hidden gap-4 sm:grid lg:items-center lg:gap-4 ${
                 isArchiveView || activeMatch?.status === "completed"
                   ? "lg:grid-cols-[1fr_auto]"
-                  : "lg:grid-cols-[1fr_180px_auto]"
+                  : "lg:grid-cols-[1fr_200px_1fr]"
               }`}
             >
             {/* Teams & Scores (fixed alignment) */}
@@ -1836,53 +2115,87 @@ export default function App() {
               </div>
             </div>
 
-            {/* Middle: Fixed-size Current Ball Result (live) or Final Result (archive) */}
-            <div className="flex w-full items-center justify-start border-t border-[#E2E8F0] pt-2 dark:border-[#30363D] sm:min-h-11 sm:pt-2.5 lg:w-[180px] lg:justify-center lg:border-x lg:border-t-0 lg:px-2 lg:pt-0">
+            {/* Middle: Centered Current Ball Result with event-specific animation */}
+            <div className="relative flex w-full items-center justify-center overflow-hidden border-t border-[#E2E8F0] py-2 text-center dark:border-[#30363D] sm:min-h-[56px] sm:py-2.5 lg:border-x lg:border-t-0 lg:px-4 lg:py-0">
               {isArchiveView ? (
                 <span className="text-center text-[12.5px] font-black leading-tight text-[#15803D] dark:text-[#10B981] sm:text-sm">
                   {activeMatch?.result ?? "Match Complete"}
                 </span>
               ) : (
-                latestBall && (
-                  <span
-                    key={latestBall.seq}
-                    className={`animate-event-pop whitespace-nowrap text-lg font-black uppercase tracking-tight sm:text-[26px] ${
-                      latestBall.isWicket
-                        ? "text-[#B91C1C] dark:text-[#EF4444]"
-                        : latestBall.runsOffBat === 6
-                          ? "text-[#6D28D9] dark:text-[#8B5CF6]"
-                          : latestBall.runsOffBat === 4
-                            ? "text-[#1D4ED8] dark:text-[#3B82F6]"
-                            : latestBall.extraType !== "none"
-                              ? "text-[#92400E] dark:text-[#F59E0B]"
-                              : "text-[#475569] dark:text-[#94A3B8]"
-                    }`}
-                  >
-                    {latestBall.isWicket
-                      ? "WICKET"
-                      : latestBall.extraType === "wide"
-                        ? "WIDE"
-                        : latestBall.extraType === "noball"
-                          ? "NO BALL"
-                          : latestBall.extraType === "bye"
-                            ? "BYE"
-                            : latestBall.extraType === "legbye"
-                              ? "LEG BYE"
-                              : latestBall.runsOffBat === 6
-                                ? "SIX"
-                                : latestBall.runsOffBat === 4
-                                  ? "FOUR"
-                                  : latestBall.runsOffBat === 0
-                                    ? "DOT"
-                                    : `${latestBall.runsOffBat} ${latestBall.runsOffBat === 1 ? "RUN" : "RUNS"}`}
-                  </span>
-                )
+                latestBall && (() => {
+                  const isWicket = latestBall.isWicket;
+                  const isSix = !isWicket && latestBall.runsOffBat === 6;
+                  const isFour = !isWicket && latestBall.runsOffBat === 4;
+                  const isExtra = !isWicket && latestBall.extraType !== "none";
+                  const label = isWicket
+                    ? "WICKET"
+                    : latestBall.extraType === "wide"
+                      ? "WIDE"
+                      : latestBall.extraType === "noball"
+                        ? "NO BALL"
+                        : latestBall.extraType === "bye"
+                          ? "BYE"
+                          : latestBall.extraType === "legbye"
+                            ? "LEG BYE"
+                            : isSix
+                              ? "SIX"
+                              : isFour
+                                ? "FOUR"
+                                : latestBall.runsOffBat === 0
+                                  ? "DOT"
+                                  : `${latestBall.runsOffBat} ${latestBall.runsOffBat === 1 ? "RUN" : "RUNS"}`;
+                  const animClass = isWicket
+                    ? "animate-callout-wicket"
+                    : isSix
+                      ? "animate-callout-six"
+                      : isFour
+                        ? "animate-callout-four"
+                        : isExtra
+                          ? "animate-callout-extra"
+                          : "animate-callout-normal";
+                  const textColor = isWicket
+                    ? "text-[#B91C1C] dark:text-[#EF4444]"
+                    : isSix
+                      ? "text-[#6D28D9] dark:text-[#A78BFA]"
+                      : isFour
+                        ? "text-[#1D4ED8] dark:text-[#60A5FA]"
+                        : isExtra
+                          ? "text-[#B45309] dark:text-[#F59E0B]"
+                          : "text-[#475569] dark:text-[#94A3B8]";
+                  const flashColor = isWicket
+                    ? "bg-[#DC2626]"
+                    : isSix
+                      ? "bg-[#7C3AED]"
+                      : isFour
+                        ? "bg-[#2563EB]"
+                        : isExtra
+                          ? "bg-[#F59E0B]"
+                          : "";
+
+                  return (
+                    <>
+                      {flashColor && (
+                        <span
+                          key={`flash-${latestBall.seq}`}
+                          aria-hidden="true"
+                          className={`animate-callout-flash pointer-events-none absolute inset-0 ${flashColor}`}
+                        />
+                      )}
+                      <span
+                        key={latestBall.seq}
+                        className={`relative whitespace-nowrap text-center text-lg font-black uppercase tracking-tight sm:text-[26px] ${animClass} ${textColor}`}
+                      >
+                        {label}
+                      </span>
+                    </>
+                  );
+                })()
               )}
             </div>
 
             {/* Right Metrics (hidden when match is completed) */}
             {!isArchiveView && activeMatch?.status !== "completed" && (
-              <div className="flex shrink-0 items-center gap-4 border-t border-[#E2E8F0] pt-2 dark:border-[#30363D] sm:gap-6 sm:pt-3 lg:border-t-0 lg:pl-3 lg:pt-0">
+              <div className="flex shrink-0 items-center gap-4 border-t border-[#E2E8F0] pt-2 dark:border-[#30363D] sm:gap-6 sm:pt-3 lg:justify-end lg:border-t-0 lg:pl-3 lg:pt-0">
                 {runsNeeded !== null && ballsLeft !== null ? (
                   <>
                     <div>
@@ -1890,10 +2203,10 @@ export default function App() {
                         {teamB} NEED
                       </p>
                       <p className="text-[15px] font-black leading-tight tabular-nums text-slate-900 dark:text-white sm:text-xl">
-                        {runsNeeded} runs
+                        {runsNeeded} run{runsNeeded === 1 ? "" : "s"}
                       </p>
                       <p className="text-[10.5px] tabular-nums text-slate-500 dark:text-slate-400 sm:text-[11px]">
-                        from {ballsLeft} balls
+                        from {ballsLeft} ball{ballsLeft === 1 ? "" : "s"}
                       </p>
                     </div>
                     {requiredRate !== null && (
@@ -1996,58 +2309,88 @@ export default function App() {
                   onSelectMatch={selectMatch}
                 />
               ) : activeTab === "scorecard" ? (
-                <ScorecardTab
-                  stats={activeStats}
-                  balls={activeBalls}
-                  loading={activeLoading}
-                />
+                <Suspense fallback={<SectionSkeleton compact />}>
+                  <ScorecardTab
+                    stats={activeStats}
+                    balls={activeBalls}
+                    loading={activeLoading}
+                  />
+                </Suspense>
               ) : activeTab === "report" ? (
-                <PostMatchSummary
-                  report={isArchiveView ? archiveReport : (latestCompleted?.report ?? null)}
-                  loading={activeLoading}
-                  error={isArchiveView ? archiveError : null}
-                  isLiveMatch={!isArchiveView}
-                />
+                <Suspense fallback={<SectionSkeleton compact />}>
+                  <PostMatchSummary
+                    report={isArchiveView ? archiveReport : (latestCompleted?.report ?? null)}
+                    loading={activeLoading}
+                    error={isArchiveView ? archiveError : null}
+                    isLiveMatch={!isArchiveView}
+                  />
+                </Suspense>
               ) : activeTab === "squads" ? (
                 <SquadsTab stats={activeStats} />
               ) : activeTab === "overs" ? (
                 <OversTab balls={activeBalls} stats={activeStats} />
               ) : activeTab === "graphs" ? (
-                <GraphsTab stats={activeStats} balls={activeBalls} />
+                <Suspense fallback={<SectionSkeleton compact />}>
+                  <GraphsTab stats={activeStats} balls={activeBalls} />
+                </Suspense>
               ) : activeTab === "summary" ? (
-                <SummaryTab
-                  stats={activeStats}
-                  summaries={activeSummaries}
-                  loading={activeLoading}
-                />
-              ) : activeTab === "predict" ? (
-                <div className="space-y-2">
-                  {isArchiveView && (
-                    <div className="editorial-card border-l-2 border-[#DC2626] px-3.5 py-2 text-[11px] font-medium text-[#475569] dark:border-[#EF4444] dark:text-[#94A3B8]">
-                      Predictions apply to the live match ({match?.teamA ?? "IND"} vs {match?.teamB ?? "AUS"}).
-                    </div>
-                  )}
-                  <PredictTab
-                    matchId={MATCH_ID}
-                    currentInnings={liveCurrentInnings}
-                    currentOver={liveCurrentOverNumber}
-                    oversLimit={stats?.oversLimit ?? 20}
-                    user={user}
-                    token={token}
-                    predictions={predictions}
-                    leaderboard={leaderboard}
-                    lastScored={lastScored}
-                    refreshTick={dynamicPredTick}
-                    onPredicted={(pred) => setPredictions((prev) => [pred, ...prev])}
-                    onRequireAuth={() => setAuthModalOpen(true)}
+                <Suspense fallback={<SectionSkeleton compact />}>
+                  <SummaryTab
+                    stats={activeStats}
+                    summaries={activeSummaries}
+                    loading={activeLoading}
                   />
-                </div>
+                </Suspense>
+              ) : activeTab === "predict" ? (
+                isArchiveView ? (
+                  <section className="editorial-card px-5 py-8 text-center">
+                    <div className="mx-auto flex h-10 w-10 items-center justify-center border border-[#E2E8F0] bg-[#F8FAFC] text-[#64748B] dark:border-[#30363D] dark:bg-[#0D1117] dark:text-[#94A3B8]">
+                      <Lock className="h-4 w-4" aria-hidden="true" />
+                    </div>
+                    <h2 className="mt-3 text-[15px] font-bold text-[#111827] dark:text-[#F8FAFC]">
+                      Predictions Closed for {activeMatch?.teamA ?? "this match"} vs{" "}
+                      {activeMatch?.teamB ?? ""}
+                    </h2>
+                    <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-[#64748B] dark:text-[#94A3B8]">
+                      This match has already ended, so no picks are open here. Switch to the live
+                      match ({match?.teamA ?? "IND"} vs {match?.teamB ?? "AUS"}) to make predictions
+                      and earn points.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => selectMatch(MATCH_ID, "predict")}
+                      className="mt-4 inline-flex items-center gap-1.5 rounded-none bg-[#DC2626] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#B91C1C] dark:bg-[#EF4444]"
+                    >
+                      Open Live Match Predictions
+                    </button>
+                  </section>
+                ) : (
+                  <Suspense fallback={<SectionSkeleton compact />}>
+                    <PredictTab
+                      matchId={MATCH_ID}
+                      loopCount={stats?.loopCount ?? match?.loopCount}
+                      currentInnings={liveCurrentInnings}
+                      currentOver={liveCurrentOverNumber}
+                      oversLimit={stats?.oversLimit ?? 20}
+                      user={user}
+                      token={token}
+                      predictions={predictions}
+                      leaderboard={leaderboard}
+                      lastScored={lastScored}
+                      refreshTick={dynamicPredTick}
+                      onPredicted={(pred) => setPredictions((prev) => [pred, ...prev])}
+                      onRequireAuth={() => setAuthModalOpen(true)}
+                    />
+                  </Suspense>
+                )
               ) : activeTab === "ranks" ? (
-                <LeaderboardTab
-                  entries={leaderboard}
-                  currentUserId={user?.id}
-                  lastScored={lastScored}
-                />
+                <Suspense fallback={<SectionSkeleton compact />}>
+                  <LeaderboardTab
+                    entries={leaderboard}
+                    currentUserId={user?.id}
+                    lastScored={lastScored}
+                  />
+                </Suspense>
               ) : activeTab === "chat" ? (
                 <div className="space-y-2">
                   {isArchiveView && (
@@ -2055,37 +2398,43 @@ export default function App() {
                       Fan chat is connected to the live match ({match?.teamA ?? "IND"} vs {match?.teamB ?? "AUS"}).
                     </div>
                   )}
-                  <ChatTab
-                    matchId={MATCH_ID}
-                    messages={messages}
-                    user={user}
-                    token={token}
-                    onMessageSent={(msg) =>
-                      setMessages((prev) =>
-                        prev.some((m) => m.id === msg.id) ? prev : [...prev, msg],
-                      )
-                    }
-                    onRequireAuth={() => setAuthModalOpen(true)}
-                  />
+                  <Suspense fallback={<SectionSkeleton compact />}>
+                    <ChatTab
+                      matchId={MATCH_ID}
+                      messages={messages}
+                      user={user}
+                      token={token}
+                      onMessageSent={(msg) =>
+                        setMessages((prev) =>
+                          prev.some((m) => m.id === msg.id) ? prev : [...prev, msg],
+                        )
+                      }
+                      onRequireAuth={() => setAuthModalOpen(true)}
+                    />
+                  </Suspense>
                 </div>
               ) : activeTab === "ask" ? (
-                <AskTab
-                  matchId={selectedMatchId}
-                  user={user}
-                  token={token}
-                  onRequireAuth={() => setAuthModalOpen(true)}
-                />
+                <Suspense fallback={<SectionSkeleton compact />}>
+                  <AskTab
+                    matchId={selectedMatchId}
+                    user={user}
+                    token={token}
+                    onRequireAuth={() => setAuthModalOpen(true)}
+                  />
+                </Suspense>
               ) : null;
 
             const isCompletedView = isArchiveView || activeMatch?.status === "completed";
             const matchFinalBanner = isCompletedView ? (
-              <PostMatchSummary
-                report={isArchiveView ? archiveReport : (latestCompleted?.report ?? null)}
-                loading={activeLoading}
-                error={isArchiveView ? archiveError : null}
-                isLiveMatch={!isArchiveView}
-                hideMatchResult
-              />
+              <Suspense fallback={<SectionSkeleton compact />}>
+                <PostMatchSummary
+                  report={isArchiveView ? archiveReport : (latestCompleted?.report ?? null)}
+                  loading={activeLoading}
+                  error={isArchiveView ? archiveError : null}
+                  isLiveMatch={!isArchiveView}
+                  hideMatchResult
+                />
+              </Suspense>
             ) : latestCompleted && dismissedCompletedLoop !== latestCompleted.loopCount ? (
                 <div className="editorial-card flex flex-wrap items-center justify-between gap-2 border-l-[3px] border-[#15803D] px-4 py-2.5 text-xs dark:border-[#10B981]">
                   <div className="min-w-0">

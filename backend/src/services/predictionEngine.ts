@@ -695,7 +695,7 @@ export function assignPredictionsForUser(params: {
   favoriteTeams?: string[];
   favoritePlayers?: string[];
 }): AssignablePrediction[] {
-  const targetCount = Math.min(5, Math.max(3, params.targetCount ?? 4));
+  const targetCount = Math.min(5, Math.max(1, params.targetCount ?? 2));
   const favTeams = new Set((params.favoriteTeams ?? []).map((t) => t.toUpperCase()));
   const favPlayers = new Set((params.favoritePlayers ?? []).map((p) => p.toLowerCase()));
 

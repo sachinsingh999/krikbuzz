@@ -69,6 +69,7 @@ app.use("/api/health", healthRouter);
 app.use("/api/auth", authRouter);
 app.use("/api/admin", adminRouter);
 app.get("/api/teams", (_req, res) => {
+  res.setHeader("Cache-Control", "public, max-age=60, stale-while-revalidate=300");
   res.json({ teams: listInternationalTeams() });
 });
 app.use("/api/news", newsRouter);

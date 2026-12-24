@@ -617,49 +617,75 @@ async function hydratePredictions(
   userId?: string,
 ): Promise<DynamicPredictionView[]> {
   if (ids.length === 0) return [];
-  const predRes = await query<{
-    id: string;
-    event_key: string;
-    match_id: string;
-    loop_count: number;
-    innings: number;
-    template_id: string;
-    category: PredictionCategory;
-    format: string;
-    question_text: string;
-    difficulty: PredictionDifficulty;
-    reward_points: number;
-    player_name: string | null;
-    team_code: string | null;
-    opponent_code: string | null;
-    event_ref: string | null;
-    status: DynamicPredictionStatus;
-    opens_at: Date;
-    lock_over: number | null;
-    lock_innings: number | null;
-    winning_option_key: string | null;
-    settled_at: Date | null;
-  }>(
-    `SELECT id, event_key, match_id, loop_count, innings, template_id, category,
-            format, question_text, difficulty, reward_points, player_name,
-            team_code, opponent_code, event_ref, status, opens_at, lock_over,
-            lock_innings, winning_option_key, settled_at
-     FROM dynamic_predictions
-     WHERE id = ANY($1::uuid[])`,
-    [ids],
-  );
+  const [predRes, optsRes, resDetails, picksRes] = await Promise.all([
+    query<{
+      id: string;
+      event_key: string;
+      match_id: string;
+      loop_count: number;
+      innings: number;
+      template_id: string;
+      category: PredictionCategory;
+      format: string;
+      question_text: string;
+      difficulty: PredictionDifficulty;
+      reward_points: number;
+      player_name: string | null;
+      team_code: string | null;
+      opponent_code: string | null;
+      event_ref: string | null;
+      status: DynamicPredictionStatus;
+      opens_at: Date;
+      lock_over: number | null;
+      lock_innings: number | null;
+      winning_option_key: string | null;
+      settled_at: Date | null;
+    }>(
+      `SELECT id, event_key, match_id, loop_count, innings, template_id, category,
+              format, question_text, difficulty, reward_points, player_name,
+              team_code, opponent_code, event_ref, status, opens_at, lock_over,
+              lock_innings, winning_option_key, settled_at
+       FROM dynamic_predictions
+       WHERE id = ANY($1::uuid[])`,
+      [ids],
+    ),
+    query<{
+      prediction_id: string;
+      option_key: string;
+      label: string;
+    }>(
+      `SELECT prediction_id, option_key, label
+       FROM prediction_options
+       WHERE prediction_id = ANY($1::uuid[])
+       ORDER BY sort_order ASC`,
+      [ids],
+    ),
+    query<{ prediction_id: string; detail: string }>(
+      `SELECT prediction_id, detail FROM prediction_results WHERE prediction_id = ANY($1::uuid[])`,
+      [ids],
+    ),
+    userId
+      ? query<{
+          prediction_id: string;
+          selected_option_key: string;
+          status: "submitted" | "won" | "lost" | "void" | "cancelled";
+          points_awarded: number;
+          submitted_at: Date;
+        }>(
+          `SELECT prediction_id, selected_option_key, status, points_awarded, submitted_at
+           FROM user_predictions
+           WHERE user_id = $1 AND prediction_id = ANY($2::uuid[])`,
+          [userId, ids],
+        )
+      : Promise.resolve({ rows: [] as Array<{
+          prediction_id: string;
+          selected_option_key: string;
+          status: "submitted" | "won" | "lost" | "void" | "cancelled";
+          points_awarded: number;
+          submitted_at: Date;
+        }> }),
+  ]);
 
-  const optsRes = await query<{
-    prediction_id: string;
-    option_key: string;
-    label: string;
-  }>(
-    `SELECT prediction_id, option_key, label
-     FROM prediction_options
-     WHERE prediction_id = ANY($1::uuid[])
-     ORDER BY sort_order ASC`,
-    [ids],
-  );
   const optsMap = new Map<string, DynamicPredictionOption[]>();
   for (const o of optsRes.rows) {
     const arr = optsMap.get(o.prediction_id) ?? [];
@@ -667,10 +693,6 @@ async function hydratePredictions(
     optsMap.set(o.prediction_id, arr);
   }
 
-  const resDetails = await query<{ prediction_id: string; detail: string }>(
-    `SELECT prediction_id, detail FROM prediction_results WHERE prediction_id = ANY($1::uuid[])`,
-    [ids],
-  );
   const detailMap = new Map(resDetails.rows.map((r) => [r.prediction_id, r.detail]));
 
   const pickMap = new Map<
@@ -682,27 +704,13 @@ async function hydratePredictions(
       submittedAt: string;
     }
   >();
-  if (userId) {
-    const picksRes = await query<{
-      prediction_id: string;
-      selected_option_key: string;
-      status: "submitted" | "won" | "lost" | "void" | "cancelled";
-      points_awarded: number;
-      submitted_at: Date;
-    }>(
-      `SELECT prediction_id, selected_option_key, status, points_awarded, submitted_at
-       FROM user_predictions
-       WHERE user_id = $1 AND prediction_id = ANY($2::uuid[])`,
-      [userId, ids],
-    );
-    for (const p of picksRes.rows) {
-      pickMap.set(p.prediction_id, {
-        selectedOptionKey: p.selected_option_key,
-        status: p.status,
-        pointsAwarded: Number(p.points_awarded),
-        submittedAt: new Date(p.submitted_at).toISOString(),
-      });
-    }
+  for (const p of picksRes.rows) {
+    pickMap.set(p.prediction_id, {
+      selectedOptionKey: p.selected_option_key,
+      status: p.status,
+      pointsAwarded: Number(p.points_awarded),
+      submittedAt: new Date(p.submitted_at).toISOString(),
+    });
   }
 
   const byId = new Map(predRes.rows.map((r) => [r.id, r]));
@@ -800,8 +808,9 @@ export async function getDynamicPredictionsForUser(params: {
     );
     const kept = existingRes.rows.map((r) => r.prediction_id);
 
-    if (kept.length >= 4) {
-      activeIds = kept.slice(0, 5);
+    const MAX_ACTIVE_PER_OVER = 2;
+    if (kept.length >= MAX_ACTIVE_PER_OVER) {
+      activeIds = kept.slice(0, MAX_ACTIVE_PER_OVER);
     } else {
       const keptSet = new Set(kept);
       const remainingPool = openRes.rows
@@ -821,12 +830,12 @@ export async function getDynamicPredictionsForUser(params: {
         userId: params.userId,
         matchKey: `${match.id}:${loopCount}`,
         pool: remainingPool,
-        targetCount: Math.max(3, 4 - kept.length),
+        targetCount: Math.max(1, MAX_ACTIVE_PER_OVER - kept.length),
         favoriteTeams: params.favoriteTeams,
         favoritePlayers: params.favoritePlayers,
       });
 
-      const toAssign = picks.slice(0, Math.max(0, 5 - kept.length));
+      const toAssign = picks.slice(0, Math.max(0, MAX_ACTIVE_PER_OVER - kept.length));
       for (const item of toAssign) {
         await query(
           `INSERT INTO user_prediction_assignments (user_id, match_id, loop_count, prediction_id)
@@ -835,10 +844,10 @@ export async function getDynamicPredictionsForUser(params: {
           [params.userId, match.id, loopCount, item.id],
         );
       }
-      activeIds = [...kept, ...toAssign.map((x) => x.id)].slice(0, 5);
+      activeIds = [...kept, ...toAssign.map((x) => x.id)].slice(0, MAX_ACTIVE_PER_OVER);
     }
   } else {
-    // Guest read-only preview of up to 4 diverse open predictions
+    // Guest read-only preview of up to 2 diverse open predictions
     activeIds = assignPredictionsForUser({
       userId: "guest-preview",
       matchKey: `${match.id}:${loopCount}`,
@@ -852,27 +861,26 @@ export async function getDynamicPredictionsForUser(params: {
         opponentCode: r.opponent_code,
         playerName: r.player_name,
       })),
-      targetCount: 4,
+      targetCount: 2,
     }).map((x) => x.id);
   }
 
-  // Also include user's recently settled/locked picks for this match cycle
+  // Include ONLY predictions the user actually answered (submitted/won/lost; excludes unplayed, void & active cards above).
+  const activeSetArr = activeIds;
   const recentRes = params.userId
     ? await query<{ id: string }>(
         `SELECT p.id
          FROM dynamic_predictions p
          JOIN user_predictions up ON up.prediction_id = p.id AND up.user_id = $3
-         WHERE p.match_id = $1 AND p.loop_count = $2 AND p.status IN ('locked', 'settled', 'void')
-         ORDER BY COALESCE(p.settled_at, p.locks_at, up.submitted_at) DESC
+         WHERE p.match_id = $1
+           AND p.loop_count = $2
+           AND up.status IN ('submitted', 'won', 'lost')
+           AND NOT (p.id = ANY($4::uuid[]))
+         ORDER BY COALESCE(p.settled_at, up.submitted_at) DESC
          LIMIT 8`,
-        [match.id, loopCount, params.userId],
+        [match.id, loopCount, params.userId, activeSetArr],
       )
-    : await query<{ id: string }>(
-        `SELECT id FROM dynamic_predictions
-         WHERE match_id = $1 AND loop_count = $2 AND status IN ('settled', 'void')
-         ORDER BY settled_at DESC LIMIT 6`,
-        [match.id, loopCount],
-      );
+    : { rows: [] as Array<{ id: string }> };
 
   const [active, recentSettled, stats] = await Promise.all([
     hydratePredictions(activeIds, params.userId ?? undefined),
@@ -892,7 +900,7 @@ export async function submitDynamicPrediction(params: {
   predictionId: string;
   optionKey: string;
 }): Promise<DynamicPredictionView> {
-  return withTransaction(async (client) => {
+  const predId = await withTransaction(async (client) => {
     const matchRes = await client.query<{
       status: string;
       loop_count: number;
@@ -979,9 +987,13 @@ export async function submitDynamicPrediction(params: {
       throw err;
     }
 
-    const [hydrated] = await hydratePredictions([pred.id], params.userId);
-    return hydrated;
+    return pred.id;
   });
+
+  // Hydrate AFTER commit so the newly inserted user_predictions row is immediately visible
+  // and row locks are not held across extra pool queries.
+  const [hydrated] = await hydratePredictions([predId], params.userId);
+  return hydrated;
 }
 
 export type LeaderboardScope = "match" | "daily" | "weekly" | "monthly" | "global";

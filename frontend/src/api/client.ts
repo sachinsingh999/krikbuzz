@@ -77,6 +77,116 @@ export function buildMatchWsUrl(matchId: string, since = 0): string {
   return `${WS_BASE_URL}/ws?${params.toString()}`;
 }
 
+// Lightweight SWR cache (memory + localStorage) with in-flight request deduplication.
+// Never caches mutations, /api/auth/*, /api/admin/*, or authenticated private reads.
+interface CacheEntry<T = unknown> {
+  data: T;
+  expiresAt: number;
+  staleUntil: number;
+}
+
+const CACHE_PREFIX = "krikbuzz:api:v1:";
+const memoryCache = new Map<string, CacheEntry>();
+const inFlightRequests = new Map<string, Promise<unknown>>();
+
+function readCached<T>(key: string): CacheEntry<T> | null {
+  const mem = memoryCache.get(key) as CacheEntry<T> | undefined;
+  if (mem) return mem;
+  try {
+    const raw = localStorage.getItem(CACHE_PREFIX + key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CacheEntry<T>;
+    if (!parsed || typeof parsed.staleUntil !== "number") return null;
+    if (Date.now() > parsed.staleUntil) {
+      localStorage.removeItem(CACHE_PREFIX + key);
+      return null;
+    }
+    memoryCache.set(key, parsed);
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeCached<T>(key: string, data: T, ttlMs: number, persist: boolean): void {
+  const now = Date.now();
+  const entry: CacheEntry<T> = {
+    data,
+    expiresAt: now + ttlMs,
+    // Keep stale copy up to 6x TTL (minimum 2 min) for instant paint during background refresh.
+    staleUntil: now + Math.max(ttlMs * 6, 120_000),
+  };
+  memoryCache.set(key, entry);
+  if (persist) {
+    try {
+      localStorage.setItem(CACHE_PREFIX + key, JSON.stringify(entry));
+    } catch {
+      // Ignore storage quota errors cleanly
+    }
+  }
+}
+
+export function invalidateApiCache(pathPrefix?: string): void {
+  for (const key of Array.from(memoryCache.keys())) {
+    if (!pathPrefix || key.startsWith(pathPrefix)) {
+      memoryCache.delete(key);
+    }
+  }
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+      const k = localStorage.key(i);
+      if (!k || !k.startsWith(CACHE_PREFIX)) continue;
+      const logical = k.slice(CACHE_PREFIX.length);
+      if (!pathPrefix || logical.startsWith(pathPrefix)) {
+        localStorage.removeItem(k);
+      }
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+function apiFetchCached<T>(
+  path: string,
+  options: { ttlMs: number; persist?: boolean; force?: boolean },
+): Promise<T> {
+  const { ttlMs, persist = true, force = false } = options;
+  const now = Date.now();
+  const cached = !force ? readCached<T>(path) : null;
+
+  // Fresh cache hit: return instantaneously (0ms).
+  if (cached && now < cached.expiresAt) {
+    return Promise.resolve(cached.data);
+  }
+
+  const startNetwork = () => {
+    const existing = inFlightRequests.get(path) as Promise<T> | undefined;
+    if (existing) return existing;
+    const req = apiFetch<T>(path)
+      .then((data) => {
+        writeCached(path, data, ttlMs, persist);
+        return data;
+      })
+      .finally(() => {
+        inFlightRequests.delete(path);
+      });
+    inFlightRequests.set(path, req);
+    return req;
+  };
+
+  // Stale-while-revalidate: return stale copy right away and refresh silently in background.
+  if (cached && now < cached.staleUntil) {
+    void startNetwork().catch(() => {
+      // Keep stale copy if transient network error occurs
+    });
+    return Promise.resolve(cached.data);
+  }
+
+  return startNetwork();
+}
+
+const isArchiveMatch = (matchId: string) => matchId !== "demo";
+
 export const api = {
   signup: (payload: { email: string; password: string; name: string }) =>
     apiFetch<{ token: string; user: User }>("/api/auth/signup", {
@@ -90,10 +200,17 @@ export const api = {
     }),
   me: (token: string) => apiFetch<{ user: User }>("/api/auth/me", {}, token),
 
-  getMatches: () => apiFetch<{ matches: MatchSummary[] }>("/api/matches"),
-  getTeams: () => apiFetch<{ teams: InternationalTeam[] }>("/api/teams"),
+  getMatches: (options?: { force?: boolean }) =>
+    apiFetchCached<{ matches: MatchSummary[] }>("/api/matches", {
+      ttlMs: 20_000,
+      force: options?.force,
+    }),
+  getTeams: () =>
+    apiFetchCached<{ teams: InternationalTeam[] }>("/api/teams", { ttlMs: 10 * 60_000 }),
   getUpcomingFixtures: (matchId: string) =>
-    apiFetch<{ fixtures: UpcomingFixture[] }>(`/api/matches/${matchId}/upcoming`),
+    apiFetchCached<{ fixtures: UpcomingFixture[] }>(`/api/matches/${matchId}/upcoming`, {
+      ttlMs: 2 * 60_000,
+    }),
   getNews: (params?: { category?: string; top?: boolean; page?: number; limit?: number }) => {
     const q = new URLSearchParams();
     if (params?.category) q.set("category", params.category);
@@ -101,40 +218,60 @@ export const api = {
     if (params?.page) q.set("page", String(params.page));
     if (params?.limit) q.set("limit", String(params.limit));
     const qs = q.toString();
-    return apiFetch<{
+    return apiFetchCached<{
       articles: NewsArticle[];
       total: number;
       page: number;
       limit: number;
       hasMore: boolean;
-    }>(`/api/news${qs ? `?${qs}` : ""}`);
+    }>(`/api/news${qs ? `?${qs}` : ""}`, { ttlMs: 60_000 });
   },
-  getNewsArticle: (id: string) => apiFetch<{ article: NewsArticle }>(`/api/news/${id}`),
+  getNewsArticle: (id: string) =>
+    apiFetchCached<{ article: NewsArticle }>(`/api/news/${id}`, { ttlMs: 2 * 60_000 }),
   getSimulationRecords: () =>
-    apiFetch<{ records: HistoricalRecordsOverview }>("/api/news/records"),
+    apiFetchCached<{ records: HistoricalRecordsOverview }>("/api/news/records", {
+      ttlMs: 60_000,
+    }),
   getStandings: (seasonId?: string) =>
-    apiFetch<{ season: SeasonSummary; seasons: SeasonSummary[]; standings: TeamStandingRow[] }>(
+    apiFetchCached<{ season: SeasonSummary; seasons: SeasonSummary[]; standings: TeamStandingRow[] }>(
       `/api/standings${seasonId ? `?seasonId=${encodeURIComponent(seasonId)}` : ""}`,
+      { ttlMs: 60_000 },
     ),
   getTeamStandingDetails: (code: string, seasonId?: string) =>
-    apiFetch<TeamDetailsPayload>(
+    apiFetchCached<TeamDetailsPayload>(
       `/api/standings/teams/${encodeURIComponent(code)}${seasonId ? `?seasonId=${encodeURIComponent(seasonId)}` : ""}`,
+      { ttlMs: 60_000 },
     ),
   getPlayerProfile: (playerId: string) =>
-    apiFetch<import("../types").PlayerProfilePayload>(
+    apiFetchCached<import("../types").PlayerProfilePayload>(
       `/api/players/${encodeURIComponent(playerId)}`,
+      { ttlMs: 2 * 60_000 },
     ),
   getBallsSince: (matchId: string, since = 0) =>
     apiFetch<{ balls: BallEvent[] }>(`/api/matches/${matchId}/balls?since=${since}`),
   getCurrentMatchBalls: (matchId: string) =>
-    apiFetch<{ balls: BallEvent[] }>(`/api/matches/${matchId}/balls?currentLoop=true`),
-  getStats: (matchId: string) => apiFetch<MatchStatsSnapshot>(`/api/matches/${matchId}/stats`),
+    apiFetchCached<{ balls: BallEvent[] }>(`/api/matches/${matchId}/balls?currentLoop=true`, {
+      ttlMs: isArchiveMatch(matchId) ? 30 * 60_000 : 10_000,
+      persist: isArchiveMatch(matchId),
+    }),
+  getStats: (matchId: string, options?: { force?: boolean }) =>
+    apiFetchCached<MatchStatsSnapshot>(`/api/matches/${matchId}/stats`, {
+      ttlMs: isArchiveMatch(matchId) ? 30 * 60_000 : 5_000,
+      force: options?.force,
+    }),
   getSummaries: (matchId: string) =>
-    apiFetch<{ summaries: InningsSummaryRecord[] }>(`/api/matches/${matchId}/summaries`),
+    apiFetchCached<{ summaries: InningsSummaryRecord[] }>(`/api/matches/${matchId}/summaries`, {
+      ttlMs: isArchiveMatch(matchId) ? 30 * 60_000 : 30_000,
+    }),
   getMatchReport: (matchId: string) =>
-    apiFetch<{ report: PostMatchReport | null; status?: string }>(`/api/matches/${matchId}/report`),
+    apiFetchCached<{ report: PostMatchReport | null; status?: string }>(
+      `/api/matches/${matchId}/report`,
+      { ttlMs: isArchiveMatch(matchId) ? 30 * 60_000 : 30_000 },
+    ),
   getLeaderboard: (matchId: string) =>
-    apiFetch<{ leaderboard: LeaderboardEntry[] }>(`/api/matches/${matchId}/leaderboard`),
+    apiFetchCached<{ leaderboard: LeaderboardEntry[] }>(`/api/matches/${matchId}/leaderboard`, {
+      ttlMs: 15_000,
+    }),
   getMyPredictions: (matchId: string, token: string) =>
     apiFetch<{ predictions: PredictionRecord[] }>(`/api/matches/${matchId}/predictions/me`, {}, token),
   submitPrediction: (
@@ -168,12 +305,17 @@ export const api = {
       token,
     ),
   getDynamicLeaderboards: (matchId: string, scope: import("../types").LeaderboardScope) =>
-    apiFetch<{
+    apiFetchCached<{
       scope: import("../types").LeaderboardScope;
       leaderboard: import("../types").DynamicLeaderboardEntry[];
-    }>(`/api/matches/${matchId}/predictions/leaderboards?scope=${encodeURIComponent(scope)}`),
+    }>(`/api/matches/${matchId}/predictions/leaderboards?scope=${encodeURIComponent(scope)}`, {
+      ttlMs: 15_000,
+    }),
   getChatHistory: (matchId: string) =>
-    apiFetch<{ messages: ChatMessage[] }>(`/api/matches/${matchId}/chat?limit=60`),
+    apiFetchCached<{ messages: ChatMessage[] }>(`/api/matches/${matchId}/chat?limit=60`, {
+      ttlMs: 10_000,
+      persist: false,
+    }),
   sendChat: (matchId: string, text: string, token: string) =>
     apiFetch<{ message: ChatMessage }>(
       `/api/matches/${matchId}/chat`,

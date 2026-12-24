@@ -179,6 +179,7 @@ export interface LeaderboardEntry {
 export interface PredictionRecord {
   id: string;
   matchId: string;
+  loopCount?: number;
   innings: number;
   over: number;
   bucket: PredictionBucket;

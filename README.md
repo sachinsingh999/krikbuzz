@@ -1,8 +1,41 @@
+<p align="center">
+  <img src="./frontend/public/krikbuzz-logo-light.png" alt="Krikbuzz Live" width="320" />
+</p>
+
 # Krikbuzz Live
 
 A real-time T20 cricket match centre built with **Node.js + TypeScript + Express + `ws` + PostgreSQL (Neon) + Redis pub/sub** and **React + Vite + Tailwind CSS**.
 
-Features an always-live looping demo match (`demo`), rule-accurate T20 `CricketEngine`, WebSocket replay with zero missed deliveries, over predictions & live leaderboard, rate-limited & moderated fan chat, grounded AI commentary / Q&A / innings summaries, full **Post-Match Summary & Awards**, **Voice "Ask the match"**, **Wicket browser notifications**, and **PWA offline scorecard**.
+**Live Deployment:**
+- **Frontend (Vercel):** https://krikbuzz-zeta.vercel.app
+- **Backend API & WS (Render):** https://krikbuzz-o2na.onrender.com (`GET /api/health` → `{"status":"ok"}`)
+
+> See [ARCHITECTURE.md](./ARCHITECTURE.md) for the full system diagram, data model, and scaling trade-offs.
+
+---
+
+## Feature Status
+
+| Area | Status | Notes |
+| :--- | :--- | :--- |
+| **M1** Auth & RBAC (`fan` / `admin`) | ✅ Done | bcrypt + JWT Bearer, signup forces `fan`, server-side `requireAdmin` |
+| **M2** Live feed & T20 scorecard | ✅ Done | Monotonic `seq`, legal-ball overs, runs, wickets, CRR, REQ, Postgres persistence |
+| **M3** Realtime WS & replay | ✅ Done | Hot 500-ball ring buffer + Postgres replay + dedupe + serialized-once broadcast |
+| **M4** Over predictions & leaderboard | ✅ Done | `FOR SHARE` over-lock, unique constraint, `10`/`3`/`0` scoring, live leaderboard |
+| **M4+** Dynamic Cricket Prediction Engine | ✅ Done | Format-aware templates (`T10/T20/ODI/TEST`), personalized 3–5 picks, idempotent settlement, multi-scope leaderboards |
+| **M5** Fan chat, rate limit & moderation | ✅ Done | Realtime WS, `5 msgs / 10s` (`429`), deterministic + AI moderation (`422`) |
+| **M6** Grounded AI commentary & Ask AI | ✅ Done | Gemini `3.5-flash-lite` ↔ Groq `qwen/qwen3.8-27b` failover; scope filter + `areNumbersGrounded()` verifier |
+| **M7** Responsive UI, UX & a11y | ✅ Done | Mobile-first, dual themes (White/Graphite & Crimson), SWR cache, `React.lazy` code splitting |
+| **G1** Redis pub/sub multi-instance hub | ✅ Done | Active when `REDIS_URL` is configured (`backend/src/ws/hub.ts`) |
+| **G2** AI innings summary (3 highlights) | ✅ Done | Persisted per innings with deterministic fallback |
+| **Bonus** Offline PWA scorecard | ✅ Done | `manifest.webmanifest`, `sw.js` (`v3`), `localStorage` fallback snapshot |
+| **Bonus** Voice "Ask the match" | ✅ Done | Web Speech API mic + interim transcript + spoken replies |
+| **Bonus** Wicket notifications | ⚠️ Partial | Works via Notification API + `sw.js` `showNotification` + toast while tab/PWA is open; closed-tab VAPID Web Push sender not yet added |
+| **Extra** Admin Dashboard, Standings, News & Player Profiles | ✅ Done | `/admin`, `/rankings`, `/news`, `/archives`, `/players/:id` |
+
+### Test Logins
+- **Fan account:** Register any account via **Sign In → Sign Up** in the app (all new signups receive `role: "fan"`).
+- **Admin account (local/self-hosted):** Seeded idempotently by `npm run db:setup` using `ADMIN_EMAIL` and `ADMIN_PASSWORD` from `backend/.env` (see `backend/.env.example`; never commit real credentials).
 
 ---
 
@@ -91,12 +124,26 @@ flowchart LR
    ```bash
    cd backend
    npm run typecheck
-   npm test               # 15 unit tests (CricketEngine + postMatchEngine)
+   npm test               # 44 unit tests (CricketEngine, predictions, standings, news, postMatch, admin)
    npm run test:contract  # Live contract + RBAC + chat 429/422 + Ask AI + 50-client WS fan-out test
 
    cd ../frontend
    npm run typecheck && npm run build
    ```
+
+---
+
+## AI Usage Log
+
+### Runtime AI (in-app features)
+- **Providers & automatic failover:** `gemini-3.5-flash-lite` (primary) ↔ Groq `qwen/qwen3.8-27b` (failover, ~400ms), with a 30s cooldown circuit breaker (`backend/src/services/ai.ts`).
+- **Live Commentary:** Non-blocking one-line commentary generated strictly from each delivery's JSON facts (`commentary.ts`).
+- **Ask the Match:** Answers match-stat questions using `matchStats` JSON only; pre-LLM scope refusal (`isOutOfScopeQuestion`) + post-LLM numeric verifier (`areNumbersGrounded`) prevent hallucinated stats (`askMatch.ts`).
+- **Chat Moderation:** Deterministic profanity/slur rules followed by JSON-mode LLM classification (`HTTP 422` when abusive) (`moderation.ts`).
+- **Innings & Post-Match Summaries / News:** Structured JSON recaps with deterministic factual fallbacks (`inningsSummary.ts`, `postMatchService.ts`, `newsService.ts`).
+
+### Development AI Disclosure
+- Built with AI coding assistance (Antigravity / Gemini) for scaffolding, TypeScript refactoring, debugging deployment/CORS/SW issues, model failover fixes, documentation, and test generation; all logic, contracts, security checks, and live endpoints were verified via automated tests and live checks.
 
 5. **Two-instance Redis Pub/Sub demo (`G1`):**
    ```bash

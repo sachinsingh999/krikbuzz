@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { BarChart3, MessageSquareText } from "lucide-react";
 import type { BallEvent, MatchStatsSnapshot } from "../types";
 import { ballBadge } from "./ballBadge";
-import { getTeamBattingLineup, resolvePlayerId } from "./playerMeta";
+import { getBowlerStyle, getTeamBattingLineup, resolvePlayerId } from "./playerMeta";
 import { useOpenPlayer } from "./PlayerNavContext";
 import { PlayerAvatar } from "./TeamAssets";
 
@@ -475,10 +475,13 @@ export function LiveCardView({
               </span>
               {thisOverBalls.map((b) => {
                 const badge = ballBadge(b);
+                const isNewest = !isArchive && b.seq === latestBall?.seq;
                 return (
                   <span
                     key={b.seq}
-                    className={`flex h-6 min-w-[24px] shrink-0 items-center justify-center rounded-full px-1 text-[10.5px] font-bold tabular-nums ${badge.className}`}
+                    className={`flex h-6 min-w-[24px] shrink-0 items-center justify-center rounded-full px-1 text-[10.5px] font-bold tabular-nums transition-transform duration-200 ${badge.className} ${
+                      isNewest ? "animate-ball-in" : ""
+                    }`}
                   >
                     {badge.label}
                   </span>
@@ -556,9 +559,42 @@ export function LiveCardView({
                   : `${ball.over - 1}.${ball.ballInOver}`;
                 const isEndOfOver = ball.legal && ball.ballInOver === 6;
                 const overSnap = isEndOfOver ? computeOverEndSnapshot(balls, ball) : null;
+                const nextOverBall = isEndOfOver
+                  ? balls.find(
+                      (b) =>
+                        b.loopCount === ball.loopCount &&
+                        b.innings === ball.innings &&
+                        b.over === ball.over + 1,
+                    ) ?? null
+                  : null;
+                const nextBowlerReturned = nextOverBall
+                  ? balls.some(
+                      (b) =>
+                        b.loopCount === ball.loopCount &&
+                        b.innings === ball.innings &&
+                        b.over <= ball.over &&
+                        b.bowler === nextOverBall.bowler,
+                    )
+                  : false;
+                const nextBowlerStyle = nextOverBall ? getBowlerStyle(nextOverBall.bowler) : "";
 
                 return (
-                  <li key={ball.seq} className={idx === 0 ? "animate-event-pop" : ""}>
+                  <li key={ball.seq} className={!isArchive && idx === 0 ? "animate-event-pop" : ""}>
+                    {isEndOfOver && nextOverBall && (
+                      <div className="border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-2 text-[11.5px] text-[#334155] dark:border-[#30363D] dark:bg-[#161B22] dark:text-[#CBD5E1]">
+                        <span className="font-bold text-[#111827] dark:text-[#F8FAFC]">
+                          {nextOverBall.bowler}
+                        </span>
+                        {nextBowlerStyle && nextBowlerStyle !== "BOWL" ? (
+                          <span className="text-[#64748B] dark:text-[#94A3B8]">
+                            , {nextBowlerStyle.toLowerCase()},
+                          </span>
+                        ) : (
+                          ","
+                        )}{" "}
+                        {nextBowlerReturned ? "returns into the attack" : "comes into the attack"}
+                      </div>
+                    )}
                     {isEndOfOver && overSnap && (
                       <div className="bg-[#EAECEF] px-4 py-2.5 text-xs dark:bg-[#21262D]">
                         {/* Top row: Over + score on left, ball-by-ball sequence + runs on right */}
@@ -624,7 +660,9 @@ export function LiveCardView({
                       </span>
 
                       <div
-                        className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10.5px] font-bold tabular-nums ${badge.className}`}
+                        className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10.5px] font-bold tabular-nums ${badge.className} ${
+                          !isArchive && idx === 0 ? "animate-ball-in" : ""
+                        }`}
                       >
                         {badge.label}
                       </div>
@@ -637,15 +675,20 @@ export function LiveCardView({
                                 <strong className="font-bold text-slate-900 dark:text-slate-100">
                                   {ball.bowler} to {ball.batter},
                                 </strong>{" "}
-                                {cleanCommentaryLine(ball.commentary, ball)}
+                                <span
+                                  key={`cmt-${ball.seq}-${ball.commentary.slice(0, 14)}`}
+                                  className={!isArchive && idx <= 1 ? "animate-commentary-in" : ""}
+                                >
+                                  {cleanCommentaryLine(ball.commentary, ball)}
+                                </span>
                               </p>
                             ) : (
                               <p className="text-[11.5px] leading-snug text-slate-900 dark:text-slate-100 sm:text-[12px]">
                                 <strong className="font-bold">
                                   {ball.bowler} to {ball.batter}
                                 </strong>
-                                <span className="ml-1.5 animate-pulse text-[11px] italic text-slate-400 dark:text-slate-500">
-                                  …
+                                <span className="ml-1.5 inline-flex items-center gap-0.5 text-[11px] italic text-slate-400 dark:text-slate-500">
+                                  <span className="animate-pulse">updating…</span>
                                 </span>
                               </p>
                             )}
@@ -670,8 +713,8 @@ export function LiveCardView({
         </section>
       </div>
 
-      {/* RIGHT COLUMN (5/12): Either active tab panel OR Innings Switcher, Runs per Over, Batting, Bowling */}
-      <div className="min-w-0 space-y-0 lg:col-span-5 lg:space-y-1.5">
+      {/* RIGHT COLUMN (5/12): Sticky on desktop so Chat / Predict / Ask AI / Tables stay pinned while scrolling commentary */}
+      <div className="min-w-0 space-y-0 lg:sticky lg:top-[88px] lg:col-span-5 lg:max-h-[calc(100vh-96px)] lg:self-start lg:space-y-1.5 lg:overflow-y-auto">
         {rightContent ? (
           rightContent
         ) : (

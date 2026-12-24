@@ -1,6 +1,6 @@
-const SHELL_CACHE = "krikbuzz-shell-v3";
-const DATA_CACHE = "krikbuzz-data-v3";
-const SHELL_ASSETS = ["/", "/index.html", "/manifest.webmanifest", "/icon.svg"];
+const SHELL_CACHE = "krikbuzz-shell-v4";
+const DATA_CACHE = "krikbuzz-data-v4";
+const SHELL_ASSETS = ["/", "/index.html", "/manifest.webmanifest", "/favicon.png", "/krikbuzz-logo-dark.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -50,8 +50,8 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration.showNotification(payload.title, {
       body: payload.body,
-      icon: "/icon.svg",
-      badge: "/icon.svg",
+      icon: "/favicon.png",
+      badge: "/favicon.png",
       tag: payload.tag,
       renotify: true,
       data: { url: payload.url },

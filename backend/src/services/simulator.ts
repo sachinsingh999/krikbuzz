@@ -192,7 +192,19 @@ export function startDemoSimulator(intervalMs = 2500): void {
         const runnable =
           mode === "auto" && (match.status === "live" || match.status === "completed");
         if (runnable && !tickInFlight) {
-          await executeSingleDeliverySafe("demo", undefined, { loopOnComplete: true });
+          // Multi-instance guard (Neon-pooler safe): skip if another backend already
+          // recorded a delivery within the last 85% of the configured interval.
+          const ageRes = await query<{ age_ms: string | null }>(
+            `SELECT (EXTRACT(EPOCH FROM (NOW() - MAX(created_at))) * 1000)::text AS age_ms
+             FROM balls WHERE match_id = 'demo'`,
+          );
+          const ageMs = ageRes.rows[0]?.age_ms ? Number(ageRes.rows[0].age_ms) : Infinity;
+          if (!Number.isFinite(ageMs) || ageMs >= clampedInterval * 0.85) {
+            await executeSingleDeliverySafe("demo", undefined, { loopOnComplete: true });
+          } else {
+            // Re-align closely to the remaining interval instead of drifting out of phase.
+            delayMs = Math.max(250, clampedInterval - ageMs + 50);
+          }
         } else {
           // Lightweight idle poll when paused/manual/abandoned/innings_break so resume is instant.
           delayMs = 1000;

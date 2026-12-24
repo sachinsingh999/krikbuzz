@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Flame, Lock, Target, Trophy } from "lucide-react";
+import { Flame, Lock, Target, Trophy } from "lucide-react";
 import { api, ApiError } from "../api/client";
 import type {
   DynamicLeaderboardEntry,
@@ -15,6 +15,7 @@ import type {
 
 interface PredictTabProps {
   matchId: string;
+  loopCount?: number;
   currentInnings: number;
   currentOver: number;
   oversLimit: number;
@@ -51,6 +52,7 @@ const SCOPES: Array<{ id: LeaderboardScope; label: string }> = [
 
 export function PredictTab({
   matchId,
+  loopCount,
   currentInnings,
   currentOver,
   oversLimit,
@@ -70,6 +72,7 @@ export function PredictTab({
   const [dynMatchStatus, setDynMatchStatus] = useState<string>("live");
   const [dynLoading, setDynLoading] = useState(true);
   const [submittingId, setSubmittingId] = useState<string | null>(null);
+  const [pendingOption, setPendingOption] = useState<{ id: string; optionKey: string } | null>(null);
   const [dynMsg, setDynMsg] = useState<{ id: string; type: "ok" | "err"; text: string } | null>(null);
 
   const [scope, setScope] = useState<LeaderboardScope>("match");
@@ -82,7 +85,7 @@ export function PredictTab({
   const loadDynamic = useCallback(async () => {
     try {
       const res = await api.getDynamicPredictions(matchId, token);
-      setDynActive(res.active);
+      setDynActive(res.active.slice(0, 2));
       setDynRecent(res.recentSettled);
       setDynStats(res.stats);
       setDynMatchStatus(res.matchStatus);
@@ -121,10 +124,19 @@ export function PredictTab({
       return;
     }
     setSubmittingId(pred.id);
+    setPendingOption({ id: pred.id, optionKey });
     setDynMsg(null);
     try {
       const res = await api.submitDynamicPrediction(matchId, pred.id, optionKey, token);
-      setDynActive((prev) => prev.map((p) => (p.id === pred.id ? res.prediction : p)));
+      const confirmedPick = res.prediction.userPick ?? {
+        selectedOptionKey: optionKey,
+        status: "submitted" as const,
+        pointsAwarded: 0,
+        submittedAt: new Date().toISOString(),
+      };
+      setDynActive((prev) =>
+        prev.map((p) => (p.id === pred.id ? { ...res.prediction, userPick: confirmedPick } : p)),
+      );
       setDynMsg({
         id: pred.id,
         type: "ok",
@@ -142,6 +154,7 @@ export function PredictTab({
       void loadDynamic();
     } finally {
       setSubmittingId(null);
+      setPendingOption(null);
     }
   };
 
@@ -175,7 +188,10 @@ export function PredictTab({
   };
 
   const alreadyPredictedClassic = predictions.find(
-    (p) => p.innings === currentInnings && p.over === nextOver,
+    (p) =>
+      p.innings === currentInnings &&
+      p.over === nextOver &&
+      (!loopCount || !p.loopCount || p.loopCount === loopCount),
   );
   const noUpcomingOver = currentOver >= oversLimit;
 
@@ -267,6 +283,8 @@ export function PredictTab({
                     }`}
                   >
                     {pred.options.map((opt) => {
+                      const isPending =
+                        pendingOption?.id === pred.id && pendingOption.optionKey === opt.optionKey;
                       const picked = userChoice === opt.optionKey;
                       return (
                         <button
@@ -274,15 +292,16 @@ export function PredictTab({
                           type="button"
                           disabled={Boolean(userChoice) || isBusy || pred.status !== "open"}
                           onClick={() => void submitDynamic(pred, opt.optionKey)}
-                          className={`rounded-none border px-2 py-2 text-[11.5px] font-semibold leading-tight transition disabled:cursor-default ${
-                            picked
+                          className={`inline-flex items-center justify-center gap-1 rounded-none border px-2 py-2 text-[11.5px] font-semibold leading-tight transition disabled:cursor-default ${
+                            picked || isPending
                               ? "border-[#15803D] bg-[#15803D] text-white dark:border-[#10B981] dark:bg-[#10B981] dark:text-[#0D1117]"
                               : userChoice
                                 ? "border-[#E2E8F0] bg-[#F8FAFC] text-[#94A3B8] dark:border-[#30363D] dark:bg-[#0D1117] dark:text-[#64748B]"
                                 : "border-[#D5DAE0] bg-white text-[#111827] hover:border-[#DC2626] hover:bg-[#DC2626] hover:text-white dark:border-[#30363D] dark:bg-[#0D1117] dark:text-[#F8FAFC] dark:hover:border-[#EF4444] dark:hover:bg-[#EF4444]"
                           }`}
                         >
-                          {opt.label}
+                          {picked && <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />}
+                          <span>{isPending ? "Saving..." : opt.label}</span>
                         </button>
                       );
                     })}
@@ -290,9 +309,9 @@ export function PredictTab({
 
                   {userChoice && (
                     <p className="mt-1.5 flex items-center gap-1 text-[10.5px] font-semibold text-[#15803D] dark:text-[#10B981]">
-                      <CheckCircle2 className="h-3 w-3" />{" "}
+                      <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />{" "}
                       {dynMatchStatus === "paused"
-                        ? "Saved · settles when play resumes"
+                        ? "Locked · settles when play resumes"
                         : "Locked in · Auto-settles on official data"}
                     </p>
                   )}
@@ -321,52 +340,65 @@ export function PredictTab({
         )}
       </section>
 
-      {/* 3. Recent Settled / Void Results */}
-      {dynRecent.length > 0 && (
-        <section className="editorial-card overflow-hidden">
-          <div className="border-b border-[#E2E8F0] px-3.5 py-2 dark:border-[#30363D] sm:px-4">
-            <h3 className="text-[12px] font-bold text-[#111827] dark:text-[#F8FAFC]">
-              Recent Results
-            </h3>
-          </div>
-          <ul className="divide-y divide-[#E2E8F0] text-xs dark:divide-[#30363D]">
-            {dynRecent.slice(0, 6).map((item) => {
-              const status = item.userPick?.status ?? item.status;
-              return (
-                <li key={item.id} className="flex items-start justify-between gap-3 px-3.5 py-2.5 sm:px-4">
-                  <div className="min-w-0">
-                    <p className="truncate font-semibold text-[#111827] dark:text-[#F8FAFC]">
-                      {item.questionText}
-                    </p>
-                    {item.resultDetail && (
-                      <p className="mt-0.5 text-[10.5px] text-[#64748B] dark:text-[#94A3B8]">
-                        {item.resultDetail}
+      {/* 3. Recent Results (ONLY predictions the user actually answered) */}
+      {(() => {
+        const activeIdSet = new Set(dynActive.map((a) => a.id));
+        const playedRecent = dynRecent.filter(
+          (item) =>
+            !activeIdSet.has(item.id) &&
+            item.userPick &&
+            (item.userPick.status === "won" ||
+              item.userPick.status === "lost" ||
+              item.userPick.status === "submitted"),
+        );
+        if (playedRecent.length === 0) return null;
+        return (
+          <section className="editorial-card overflow-hidden">
+            <div className="border-b border-[#E2E8F0] px-3.5 py-2 dark:border-[#30363D] sm:px-4">
+              <h3 className="text-[12px] font-bold text-[#111827] dark:text-[#F8FAFC]">
+                Recent Results
+              </h3>
+            </div>
+            <ul className="divide-y divide-[#E2E8F0] text-xs dark:divide-[#30363D]">
+              {playedRecent.slice(0, 6).map((item) => {
+                const status = item.userPick!.status;
+                const pickedOpt = item.options.find(
+                  (o) => o.optionKey === item.userPick?.selectedOptionKey,
+                );
+                return (
+                  <li key={item.id} className="flex items-start justify-between gap-3 px-3.5 py-2.5 sm:px-4">
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-[#111827] dark:text-[#F8FAFC]">
+                        {item.questionText}
                       </p>
-                    )}
-                  </div>
-                  <span
-                    className={`shrink-0 text-[11px] font-extrabold uppercase tabular-nums ${
-                      status === "won"
-                        ? "text-[#15803D] dark:text-[#10B981]"
+                      <p className="mt-0.5 text-[10.5px] text-[#64748B] dark:text-[#94A3B8]">
+                        {pickedOpt ? `Your pick: ${pickedOpt.label}` : ""}
+                        {pickedOpt && item.resultDetail ? " · " : ""}
+                        {item.resultDetail ?? (status === "submitted" ? "Waiting for result" : "")}
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 text-[11px] font-extrabold uppercase tabular-nums ${
+                        status === "won"
+                          ? "text-[#15803D] dark:text-[#10B981]"
+                          : status === "lost"
+                            ? "text-[#DC2626] dark:text-[#EF4444]"
+                            : "text-[#64748B] dark:text-[#94A3B8]"
+                      }`}
+                    >
+                      {status === "won"
+                        ? `+${item.userPick?.pointsAwarded ?? item.rewardPoints}`
                         : status === "lost"
-                          ? "text-[#DC2626] dark:text-[#EF4444]"
-                          : "text-[#64748B] dark:text-[#94A3B8]"
-                    }`}
-                  >
-                    {status === "won"
-                      ? `+${item.userPick?.pointsAwarded ?? item.rewardPoints}`
-                      : status === "lost"
-                        ? "0 pts"
-                        : status === "void"
-                          ? "Void"
-                          : "Locked"}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      )}
+                          ? "0 pts"
+                          : "Pending"}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        );
+      })()}
 
       {/* 4. Classic Quick Next-Over Bucket Pick (preserves existing API & leaderboard) */}
       <section className="editorial-card overflow-hidden">
@@ -384,8 +416,9 @@ export function PredictTab({
               <Lock className="h-3.5 w-3.5" /> Final over underway.
             </p>
           ) : alreadyPredictedClassic ? (
-            <p className="text-xs font-semibold text-[#15803D] dark:text-[#10B981]">
-              Locked {alreadyPredictedClassic.bucket} runs for Over {nextOver}.
+            <p className="flex items-center gap-1.5 text-xs font-semibold text-[#15803D] dark:text-[#10B981]">
+              <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Locked {alreadyPredictedClassic.bucket} runs for Over {nextOver}.</span>
             </p>
           ) : (
             <div className="grid grid-cols-3 gap-1.5">
@@ -401,7 +434,9 @@ export function PredictTab({
                       : "border-[#D5DAE0] bg-white text-[#111827] hover:border-[#DC2626] hover:bg-[#DC2626] hover:text-white dark:border-[#30363D] dark:bg-[#0D1117] dark:text-[#F8FAFC]"
                   }`}
                 >
-                  <div className="text-xs font-black tabular-nums">{b.range}</div>
+                  <div className="text-xs font-black tabular-nums">
+                    {selectedBucket === b.value && submittingClassic ? "Saving..." : b.range}
+                  </div>
                   <div className="text-[10px] opacity-75">{b.label}</div>
                 </button>
               ))}
