@@ -35,6 +35,7 @@ interface UseMatchSocketOptions {
   }) => void;
   onNewsCreated?: (article: NewsArticle) => void;
   onDynamicPredictionsUpdated?: () => void;
+  onMatchViews?: (viewCount: number) => void;
   onMatchReset: (loopCount: number) => void;
 }
 
@@ -150,6 +151,9 @@ export function useMatchSocket(options: UseMatchSocketOptions) {
           });
         } else if (type === "dynamic_predictions_updated") {
           callbacksRef.current.onDynamicPredictionsUpdated?.();
+        } else if (type === "match_views") {
+          const vc = Number(msg.viewCount);
+          if (Number.isFinite(vc)) callbacksRef.current.onMatchViews?.(vc);
         } else if (type === "match_status") {
           callbacksRef.current.onMatchStatus?.({
             matchId: String(msg.matchId),

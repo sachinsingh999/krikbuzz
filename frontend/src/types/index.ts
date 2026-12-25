@@ -97,6 +97,7 @@ export interface MatchSummary {
   } | null;
   result?: string | null;
   completedAt?: string | null;
+  viewCount?: number;
   inningsScores?: InningsScoreSummary[];
 }
 

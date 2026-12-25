@@ -24,6 +24,7 @@ import {
   processMatchCompletedNews,
 } from "./services/newsService";
 import { generateAndStorePostMatchReport } from "./services/postMatchService";
+import { runDbRetentionCleanup } from "./services/dbRetention";
 import {
   ensurePredictionTemplatesSeeded,
   processBallForDynamicPredictions,
@@ -214,6 +215,8 @@ registerMatchEngineHooks({
           timestamp: new Date().toISOString(),
         });
       }
+      // Keep Postgres lean automatically after each completed match (non-blocking).
+      void runDbRetentionCleanup();
     }
   },
 });
@@ -239,6 +242,10 @@ server.listen(env.port, () => {
       console.warn("[standings] backfill skipped:", err instanceof Error ? err.message : err);
     });
     void backfillMatchReportNews().catch(() => {});
+    // Run gentle retention sweep shortly after boot so bloated past cycles clean up automatically.
+    setTimeout(() => {
+      void runDbRetentionCleanup();
+    }, 15_000).unref();
   }
 });
 

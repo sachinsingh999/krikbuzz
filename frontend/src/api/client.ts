@@ -205,6 +205,11 @@ export const api = {
       ttlMs: 20_000,
       force: options?.force,
     }),
+  recordMatchView: (matchId: string) =>
+    apiFetch<{ matchId: string; viewCount: number }>(
+      `/api/matches/${encodeURIComponent(matchId)}/view`,
+      { method: "POST" },
+    ),
   getTeams: () =>
     apiFetchCached<{ teams: InternationalTeam[] }>("/api/teams", { ttlMs: 10 * 60_000 }),
   getUpcomingFixtures: (matchId: string) =>

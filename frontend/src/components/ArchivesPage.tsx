@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { Search, Trophy } from "lucide-react";
+import { Eye, Search, Trophy } from "lucide-react";
+import { formatViewCount } from "../utils/formatViews";
 import type { MatchSummary } from "../types";
 import { TeamFlag } from "./TeamAssets";
 
@@ -198,7 +199,15 @@ export function ArchivesPage({ allMatches, loading, onOpenMatch }: ArchivesPageP
                   </div>
                 </button>
 
-                <div className="flex items-center justify-end gap-4 border-t border-[#E2E8F0] bg-[#ECEFF3] px-4 py-2 text-[10.5px] font-bold uppercase tracking-wider text-[#475569] dark:border-[#30363D] dark:bg-[#0D1117]/60 dark:text-[#94A3B8]">
+                <div className="flex items-center justify-between gap-2 border-t border-[#E2E8F0] bg-[#ECEFF3] px-4 py-2 text-[10.5px] font-bold uppercase tracking-wider text-[#475569] dark:border-[#30363D] dark:bg-[#0D1117]/60 dark:text-[#94A3B8]">
+                  <span
+                    className="inline-flex items-center gap-1 font-semibold tabular-nums text-[#64748B] dark:text-[#94A3B8]"
+                    title={`${(m.viewCount ?? 0).toLocaleString()} views`}
+                  >
+                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                    {formatViewCount(m.viewCount)}
+                  </span>
+                  <div className="flex items-center gap-4">
                   <button
                     type="button"
                     onClick={() => onOpenMatch(m.id, "report")}
@@ -220,6 +229,7 @@ export function ArchivesPage({ allMatches, loading, onOpenMatch }: ArchivesPageP
                   >
                     Graphs
                   </button>
+                  </div>
                 </div>
               </article>
             );

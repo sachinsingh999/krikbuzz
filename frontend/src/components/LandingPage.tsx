@@ -1,5 +1,6 @@
 import { useRef } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Eye } from "lucide-react";
+import { formatViewCount } from "../utils/formatViews";
 import type {
   BallEvent,
   LeaderboardEntry,
@@ -179,7 +180,15 @@ export function LandingPage({
               </p>
             </button>
 
-            <div className="flex items-center justify-end gap-3 border-t border-[#E2E8F0] bg-[#ECEFF3] px-3.5 py-2 text-[10px] font-bold uppercase tracking-wider text-[#475569] dark:border-[#30363D] dark:bg-[#0D1117]/60 dark:text-[#94A3B8]">
+            <div className="flex items-center justify-between gap-2 border-t border-[#E2E8F0] bg-[#ECEFF3] px-3.5 py-2 text-[10px] font-bold uppercase tracking-wider text-[#475569] dark:border-[#30363D] dark:bg-[#0D1117]/60 dark:text-[#94A3B8]">
+              <span
+                className="inline-flex items-center gap-1 font-semibold tabular-nums text-[#64748B] dark:text-[#94A3B8]"
+                title={`${(liveMatch?.viewCount ?? 0).toLocaleString()} views`}
+              >
+                <Eye className="h-3 w-3" aria-hidden="true" />
+                {formatViewCount(liveMatch?.viewCount)}
+              </span>
+              <div className="flex items-center gap-3">
               <button
                 type="button"
                 onClick={() => onOpenLiveMatch("live")}
@@ -201,6 +210,7 @@ export function LandingPage({
               >
                 Chat
               </button>
+              </div>
             </div>
           </article>
 
@@ -269,7 +279,15 @@ export function LandingPage({
                   </p>
                 </button>
 
-                <div className="flex items-center justify-end gap-3 border-t border-[#E2E8F0] bg-[#ECEFF3] px-3.5 py-2 text-[10px] font-bold uppercase tracking-wider text-[#475569] dark:border-[#30363D] dark:bg-[#0D1117]/60 dark:text-[#94A3B8]">
+                <div className="flex items-center justify-between gap-2 border-t border-[#E2E8F0] bg-[#ECEFF3] px-3.5 py-2 text-[10px] font-bold uppercase tracking-wider text-[#475569] dark:border-[#30363D] dark:bg-[#0D1117]/60 dark:text-[#94A3B8]">
+                  <span
+                    className="inline-flex items-center gap-1 font-semibold tabular-nums text-[#64748B] dark:text-[#94A3B8]"
+                    title={`${(m.viewCount ?? 0).toLocaleString()} views`}
+                  >
+                    <Eye className="h-3 w-3" aria-hidden="true" />
+                    {formatViewCount(m.viewCount)}
+                  </span>
+                  <div className="flex items-center gap-3">
                   <button
                     type="button"
                     onClick={() => onOpenArchiveMatch(m.id, "report")}
@@ -291,6 +309,7 @@ export function LandingPage({
                   >
                     Graphs
                   </button>
+                  </div>
                 </div>
               </article>
             );

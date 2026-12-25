@@ -69,6 +69,7 @@ interface MatchRow {
   simulation_mode?: SimulationMode | null;
   simulation_interval_ms?: number | null;
   fixture_scheduling_mode?: "auto" | "manual" | null;
+  view_count?: number | null;
 }
 
 interface BallRow {
@@ -204,7 +205,8 @@ export async function listMatches(): Promise<MatchSummary[]> {
             inn2_runs, inn2_wickets, inn2_legal_balls,
             result, completed_at, source_match_id,
             match_cycle_id, venue, toss_winner, toss_decision, toss_summary,
-            format, scheduled_at, status_reason, simulation_mode, simulation_interval_ms
+            format, scheduled_at, status_reason, simulation_mode, simulation_interval_ms,
+            COALESCE(view_count, 0) AS view_count
      FROM matches
      ORDER BY
        CASE WHEN id = 'demo' THEN 0 ELSE 1 END,
@@ -253,6 +255,7 @@ export async function listMatches(): Promise<MatchSummary[]> {
           : null,
       result: row.result ?? null,
       completedAt: row.completed_at ? new Date(row.completed_at).toISOString() : null,
+      viewCount: Number(row.view_count ?? 0),
       inningsScores: [
         {
           innings: 1,
@@ -277,6 +280,18 @@ export async function listMatches(): Promise<MatchSummary[]> {
       ],
     };
   });
+}
+
+export async function incrementMatchViewCount(matchId: string): Promise<number | null> {
+  const result = await query<{ view_count: number }>(
+    `UPDATE matches
+     SET view_count = COALESCE(view_count, 0) + 1
+     WHERE id = $1
+     RETURNING view_count`,
+    [matchId],
+  );
+  if (!result.rows[0]) return null;
+  return Number(result.rows[0].view_count);
 }
 
 export async function matchExists(matchId: string): Promise<boolean> {
@@ -522,7 +537,8 @@ export async function recordBall(
               last_seq, loop_count,
               inn1_runs, inn1_wickets, inn1_legal_balls,
               inn2_runs, inn2_wickets, inn2_legal_balls,
-              match_cycle_id, venue, toss_winner, toss_decision, toss_summary
+              match_cycle_id, venue, toss_winner, toss_decision, toss_summary,
+              COALESCE(view_count, 0) AS view_count
        FROM matches
        WHERE id = $1
        FOR UPDATE`,
@@ -836,6 +852,7 @@ export async function recordBall(
            toss_winner = $21,
            toss_decision = $22,
            toss_summary = $23,
+           view_count = CASE WHEN $24::boolean THEN 0 ELSE COALESCE(view_count, 0) END,
            completed_at = CASE WHEN $2 = 'completed' THEN NOW() ELSE NULL END,
            updated_at = NOW()
        WHERE id = $1`,
@@ -863,6 +880,7 @@ export async function recordBall(
         tossWinner,
         tossDecision,
         tossSummary,
+        Boolean(reset),
       ],
     );
 
@@ -878,9 +896,9 @@ export async function recordBall(
            inn1_runs, inn1_wickets, inn1_legal_balls,
            inn2_runs, inn2_wickets, inn2_legal_balls,
            result, completed_at, source_match_id,
-           match_cycle_id, venue, toss_winner, toss_decision, toss_summary
+           match_cycle_id, venue, toss_winner, toss_decision, toss_summary, view_count
          )
-         VALUES ($1,$2,$3,$4,$5,'completed',2,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,NOW(),$18,$19,$20,$21,$22,$23)
+         VALUES ($1,$2,$3,$4,$5,'completed',2,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,NOW(),$18,$19,$20,$21,$22,$23,$24)
          ON CONFLICT (id) DO NOTHING`,
         [
           archiveMatchId,
@@ -906,6 +924,7 @@ export async function recordBall(
           tossWinner,
           tossDecision,
           tossSummary,
+          Number(match.view_count ?? 0),
         ],
       );
     }

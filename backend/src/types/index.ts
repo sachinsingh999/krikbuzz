@@ -260,6 +260,12 @@ export interface DynamicPredictionsUpdatedWsEvent {
   timestamp: string;
 }
 
+export interface MatchViewsWsEvent {
+  type: "match_views";
+  matchId: string;
+  viewCount: number;
+}
+
 export type WsBroadcastEvent =
   | BallEvent
   | MatchResetEvent
@@ -273,7 +279,8 @@ export type WsBroadcastEvent =
   | MatchCompletedWsEvent
   | NewsCreatedWsEvent
   | StandingsUpdatedWsEvent
-  | DynamicPredictionsUpdatedWsEvent;
+  | DynamicPredictionsUpdatedWsEvent
+  | MatchViewsWsEvent;
 
 export interface PostMatchTeamScore {
   team: string;
@@ -448,5 +455,6 @@ export interface MatchSummary {
   } | null;
   result?: string | null;
   completedAt?: string | null;
+  viewCount?: number;
   inningsScores?: InningsScoreSummary[];
 }

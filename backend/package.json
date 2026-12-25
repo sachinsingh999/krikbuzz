@@ -11,7 +11,8 @@
     "test": "tsx --test src/services/__tests__/*.test.ts",
     "test:contract": "tsx src/scripts/contractTest.ts",
     "db:setup": "tsx src/db/migrate.ts",
-    "db:setup:prod": "node dist/db/migrate.js"
+    "db:setup:prod": "node dist/db/migrate.js",
+    "db:cleanup": "tsx src/scripts/runDbCleanup.ts"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

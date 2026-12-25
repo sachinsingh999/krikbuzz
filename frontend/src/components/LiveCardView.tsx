@@ -539,15 +539,19 @@ export function LiveCardView({
               <h2 className="text-[15px] font-bold text-slate-900 dark:text-slate-100">Ball-by-Ball Commentary</h2>
             </div>
             <span className="rounded-none bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-              {balls.length} balls
+              {isArchive && balls.length === 0 ? "Archived" : `${balls.length} balls`}
             </span>
           </div>
 
           {balls.length === 0 ? (
             <div className="p-10 text-center">
-              <p className="text-sm font-semibold text-slate-700">Waiting for the first ball…</p>
-              <p className="mt-1 text-xs text-slate-500">
-                The live demo simulator bowls every 2.5 seconds.
+              <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                {isArchive ? "Ball-by-ball commentary archived" : "Waiting for the first ball…"}
+              </p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                {isArchive
+                  ? "Full match report, Player of the Match, and awards are preserved above."
+                  : "The live demo simulator bowls every 2.5 seconds."}
               </p>
             </div>
           ) : (

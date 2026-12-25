@@ -4,6 +4,7 @@ import {
   Bell,
   BellOff,
   Download,
+  Eye,
   Home,
   Lock,
   LogOut,
@@ -29,6 +30,7 @@ import { registerTeamsCatalog } from "./components/playerMeta";
 import { PlayerNavProvider } from "./components/PlayerNavContext";
 import { TeamFlag } from "./components/TeamAssets";
 import { useMatchSocket } from "./hooks/useMatchSocket";
+import { formatViewCount } from "./utils/formatViews";
 
 // Route- & tab-level code splitting so initial load stays fast and small.
 const AdminDashboard = lazy(() =>
@@ -489,6 +491,7 @@ export default function App() {
   const statsRefreshTimer = useRef<number | null>(null);
   const appliedStatsSeqRef = useRef<number>(0);
   const ballsRefMaxSeq = useRef<number>(0);
+  const recordedViewsRef = useRef<Set<string>>(new Set());
   const matchesDrawerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -711,6 +714,33 @@ export default function App() {
       });
     appendNews(items);
   }, [allMatches, appendNews]);
+
+  // Record one persisted view per match visit (scoped by matchId + loopCount so refreshes/new matches count accurately).
+  useEffect(() => {
+    if (view !== "match" || !selectedMatchId) return;
+    const activeLoop =
+      selectedMatchId === MATCH_ID
+        ? (stats?.loopCount ?? match?.loopCount ?? null)
+        : (allMatches.find((m) => m.id === selectedMatchId)?.loopCount ?? 1);
+    if (selectedMatchId === MATCH_ID && activeLoop === null) return;
+    const key = `${selectedMatchId}:${activeLoop}`;
+    if (recordedViewsRef.current.has(key)) return;
+    recordedViewsRef.current.add(key);
+
+    api
+      .recordMatchView(selectedMatchId)
+      .then(({ viewCount }) => {
+        setAllMatches((prev) =>
+          prev.map((m) => (m.id === selectedMatchId ? { ...m, viewCount } : m)),
+        );
+        if (selectedMatchId === MATCH_ID) {
+          setMatch((prev) => (prev ? { ...prev, viewCount } : prev));
+        }
+      })
+      .catch(() => {
+        recordedViewsRef.current.delete(key);
+      });
+  }, [view, selectedMatchId, stats?.loopCount, match?.loopCount, allMatches]);
 
   // Capture live batting milestones (50 / 100) into persistent news feed
   useEffect(() => {
@@ -1008,6 +1038,7 @@ export default function App() {
         loopCount: payload.loopCount,
         matchCycleId: payload.matchCycleId,
         venue: payload.venue,
+        viewCount: 0,
         toss: payload.toss,
         inningsScores: [],
       }));
@@ -1064,6 +1095,12 @@ export default function App() {
     },
     onDynamicPredictionsUpdated: () => {
       setDynamicPredTick((n) => n + 1);
+    },
+    onMatchViews: (viewCount) => {
+      setMatch((prev) => (prev ? { ...prev, viewCount } : prev));
+      setAllMatches((prev) =>
+        prev.map((m) => (m.id === MATCH_ID ? { ...m, viewCount } : m)),
+      );
     },
     onMatchReset: () => {
       appliedStatsSeqRef.current = 0;
@@ -1246,6 +1283,24 @@ export default function App() {
   const activeSummaries = isArchiveView ? archiveSummaries : summaries;
   const activeLoading = isArchiveView ? archiveLoading : loading;
   const activeError = isArchiveView ? archiveError : loadError;
+  const isPrunedArchive =
+    isArchiveView &&
+    !activeLoading &&
+    activeStats !== null &&
+    activeStats.innings.length === 0 &&
+    activeBalls.length === 0;
+  const visibleTabs = isPrunedArchive
+    ? TABS.filter((t) => t.id === "info" || t.id === "report")
+    : TABS;
+  const effectiveTab: TabId =
+    isPrunedArchive && activeTab !== "info" && activeTab !== "report" ? "report" : activeTab;
+
+  useEffect(() => {
+    if (view === "match" && isPrunedArchive && activeTab !== "info" && activeTab !== "report") {
+      setActiveTab("report");
+      window.history.replaceState(null, "", buildRouteUrl("match", selectedMatchId, "report"));
+    }
+  }, [view, isPrunedArchive, activeTab, selectedMatchId]);
 
   const teamA = activeMatch?.teamA ?? activeStats?.teamA ?? "IND";
   const teamB = activeMatch?.teamB ?? activeStats?.teamB ?? "AUS";
@@ -1255,8 +1310,26 @@ export default function App() {
 
   const inn1 = activeStats?.innings.find((i) => i.innings === 1) ?? null;
   const inn2 = activeStats?.innings.find((i) => i.innings === 2) ?? null;
-  // Once `activeStats` is loaded, NEVER fall back to stale `match.inningsScores` from a previous loop!
-  const useStoredFallback = activeStats === null;
+  // Archived matches beyond the retention window have their raw balls pruned,
+  // so `activeStats.innings` is empty. Fall back to the persisted report / match scores
+  // for archive views, while never falling back to stale `match.inningsScores` on live loops.
+  const archiveRes = isArchiveView ? archiveReport?.result ?? null : null;
+  const reportInn1 = archiveRes
+    ? (archiveRes.teamA.innings === 1
+        ? archiveRes.teamA
+        : archiveRes.teamB.innings === 1
+          ? archiveRes.teamB
+          : archiveRes.teamA)
+    : null;
+  const reportInn2 = archiveRes
+    ? (archiveRes.teamB.innings === 2
+        ? archiveRes.teamB
+        : archiveRes.teamA.innings === 2
+          ? archiveRes.teamA
+          : archiveRes.teamB)
+    : null;
+  const useStoredFallback =
+    activeStats === null || (isArchiveView && activeStats.innings.length === 0);
   const storedInn1 = useStoredFallback
     ? (activeMatch?.inningsScores?.find((s) => s.innings === 1) ?? null)
     : null;
@@ -1265,45 +1338,62 @@ export default function App() {
     : null;
   const latestBall = activeBalls[0] ?? null;
   const currentInnings =
-    inn2 ? 2 : activeStats ? activeStats.currentInnings : (latestBall?.innings ?? activeMatch?.innings ?? 1);
+    inn2 || reportInn2
+      ? 2
+      : activeStats && activeStats.innings.length > 0
+        ? activeStats.currentInnings
+        : (latestBall?.innings ?? activeMatch?.innings ?? 1);
 
   // Derived scores & chase metrics strictly from one consistent loop snapshot
   const teamAScore =
     inn1
       ? `${inn1.runs}/${inn1.wickets}`
-      : storedInn1?.hasStarted
-        ? `${storedInn1.runs}/${storedInn1.wickets}`
-        : currentInnings === 1 && !activeStats
-          ? `${latestBall?.score.runs ?? activeMatch?.runs ?? 0}/${latestBall?.score.wickets ?? activeMatch?.wickets ?? 0}`
-          : "0/0";
+      : reportInn1
+        ? `${reportInn1.runs}/${reportInn1.wickets}`
+        : storedInn1?.hasStarted
+          ? `${storedInn1.runs}/${storedInn1.wickets}`
+          : currentInnings === 1 && !activeStats
+            ? `${latestBall?.score.runs ?? activeMatch?.runs ?? 0}/${latestBall?.score.wickets ?? activeMatch?.wickets ?? 0}`
+            : "0/0";
   const teamAOvers =
     inn1
       ? `(${inn1.overs})`
-      : storedInn1?.hasStarted
-        ? `(${storedInn1.overs})`
-        : currentInnings === 1 && !activeStats
-          ? `(${latestBall?.score.overs ?? activeMatch?.overs ?? "0.0"})`
-          : "(0.0)";
+      : reportInn1
+        ? `(${reportInn1.overs})`
+        : storedInn1?.hasStarted
+          ? `(${storedInn1.overs})`
+          : currentInnings === 1 && !activeStats
+            ? `(${latestBall?.score.overs ?? activeMatch?.overs ?? "0.0"})`
+            : "(0.0)";
 
   const teamBScore = inn2
     ? `${inn2.runs}/${inn2.wickets}`
-    : storedInn2?.hasStarted
-      ? `${storedInn2.runs}/${storedInn2.wickets}`
-      : null;
+    : reportInn2
+      ? `${reportInn2.runs}/${reportInn2.wickets}`
+      : storedInn2?.hasStarted
+        ? `${storedInn2.runs}/${storedInn2.wickets}`
+        : null;
   const teamBOvers = inn2
     ? `(${inn2.overs}/${oversLimit})`
-    : storedInn2?.hasStarted
-      ? `(${storedInn2.overs}/${oversLimit})`
-      : "";
+    : reportInn2
+      ? `(${reportInn2.overs}/${oversLimit})`
+      : storedInn2?.hasStarted
+        ? `(${storedInn2.overs}/${oversLimit})`
+        : "";
 
   const activeCrr =
-    currentInnings === 2 && (inn2 || storedInn2?.hasStarted)
-      ? (inn2?.runRate ?? storedInn2?.runRate ?? 0)
-      : (inn1?.runRate ?? storedInn1?.runRate ?? activeMatch?.runRate ?? 0);
+    currentInnings === 2 && (inn2 || reportInn2 || storedInn2?.hasStarted)
+      ? (inn2?.runRate ?? reportInn2?.runRate ?? storedInn2?.runRate ?? 0)
+      : (inn1?.runRate ?? reportInn1?.runRate ?? storedInn1?.runRate ?? activeMatch?.runRate ?? 0);
 
-  const inn1Runs = inn1?.runs ?? (storedInn1?.hasStarted ? storedInn1.runs : null);
-  const inn2Runs = inn2?.runs ?? (storedInn2?.hasStarted ? storedInn2.runs : null);
-  const inn2LegalBalls = inn2?.legalBalls ?? (storedInn2?.hasStarted ? storedInn2.legalBalls : null);
+  const inn1Runs =
+    inn1?.runs ?? reportInn1?.runs ?? (storedInn1?.hasStarted ? storedInn1.runs : null);
+  const inn2Runs =
+    inn2?.runs ?? reportInn2?.runs ?? (storedInn2?.hasStarted ? storedInn2.runs : null);
+  const inn2LegalBalls =
+    inn2?.legalBalls ??
+    reportInn2?.legalBalls ??
+    (storedInn2?.hasStarted ? storedInn2.legalBalls : null);
   const chaseTarget = inn1Runs !== null && inn2Runs !== null ? inn1Runs + 1 : null;
   const runsNeeded =
     !isArchiveView && chaseTarget !== null && inn2Runs !== null
@@ -1350,13 +1440,13 @@ export default function App() {
   };
 
   const handleTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const idx = TABS.findIndex((t) => t.id === activeTab);
+    const idx = visibleTabs.findIndex((t) => t.id === effectiveTab);
     if (e.key === "ArrowRight") {
       e.preventDefault();
-      navigateTab(TABS[(idx + 1) % TABS.length].id);
+      navigateTab(visibleTabs[(idx + 1) % visibleTabs.length].id);
     } else if (e.key === "ArrowLeft") {
       e.preventDefault();
-      navigateTab(TABS[(idx - 1 + TABS.length) % TABS.length].id);
+      navigateTab(visibleTabs[(idx - 1 + visibleTabs.length) % visibleTabs.length].id);
     }
   };
 
@@ -1909,6 +1999,15 @@ export default function App() {
                     · {activeMatch.venue}
                   </span>
                 )}
+                {activeMatch && (
+                  <span
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold tabular-nums text-slate-500 dark:text-slate-400"
+                    title={`${(activeMatch.viewCount ?? 0).toLocaleString()} views`}
+                  >
+                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                    {formatViewCount(activeMatch.viewCount)}
+                  </span>
+                )}
                 {!isArchiveView && caughtUpCount > 0 && (
                   <span className="rounded bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-800">
                     +{caughtUpCount} caught up
@@ -1949,16 +2048,25 @@ export default function App() {
 
             {/* Full-width minimal mobile scoreboard (no flags) */}
             <div className="w-full sm:hidden">
-              {/* Top row: Team vs Team on left, venue truncated on right */}
-              <div className="flex items-baseline justify-between gap-3">
+              {/* Top row: Team vs Team on left, venue + views on right */}
+              <div className="flex items-center justify-between gap-2">
                 <p className="shrink-0 text-[12.5px] font-extrabold tracking-tight text-[#111827] dark:text-[#F8FAFC]">
                   {teamA} <span className="font-medium text-[#64748B] dark:text-[#94A3B8]">vs</span> {teamB}
                 </p>
-                {activeMatch?.venue && (
-                  <p className="truncate text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">
-                    {activeMatch.venue}
-                  </p>
-                )}
+                <div className="flex min-w-0 items-center gap-2 text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+                  {activeMatch?.venue && (
+                    <span className="truncate">{activeMatch.venue}</span>
+                  )}
+                  {activeMatch && (
+                    <span
+                      className="inline-flex shrink-0 items-center gap-1 font-semibold tabular-nums"
+                      title={`${(activeMatch.viewCount ?? 0).toLocaleString()} views`}
+                    >
+                      <Eye className="h-3 w-3" aria-hidden="true" />
+                      {formatViewCount(activeMatch.viewCount)}
+                    </span>
+                  )}
+                </div>
               </div>
 
               {/* Scores row spanning full width */}
@@ -2245,8 +2353,8 @@ export default function App() {
             onKeyDown={handleTabKeyDown}
             className="flex items-center gap-1 overflow-x-auto border-t border-[#E2E8F0] px-3 dark:border-[#30363D]"
           >
-            {TABS.map((tab) => {
-              const selected = activeTab === tab.id;
+            {visibleTabs.map((tab) => {
+              const selected = effectiveTab === tab.id;
               return (
                 <button
                   key={tab.id}
@@ -2265,6 +2373,12 @@ export default function App() {
                 </button>
               );
             })}
+            {isPrunedArchive && (
+              <span className="ml-auto hidden shrink-0 items-center gap-1.5 pr-1 text-[11px] font-semibold text-[#64748B] dark:text-[#94A3B8] sm:inline-flex">
+                <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Report Archive · Ball-by-ball pruned</span>
+              </span>
+            )}
           </div>
         </section>
 
@@ -2299,16 +2413,13 @@ export default function App() {
         <div role="tabpanel">
           {(() => {
             const tabPanel =
-              activeTab === "info" ? (
+              effectiveTab === "info" ? (
                 <InfoTab
                   match={activeMatch}
-                  allMatches={allMatches}
                   stats={activeStats}
-                  upcomingFixtures={upcomingFixtures}
-                  selectedMatchId={selectedMatchId}
-                  onSelectMatch={selectMatch}
+                  isPrunedArchive={isPrunedArchive}
                 />
-              ) : activeTab === "scorecard" ? (
+              ) : effectiveTab === "scorecard" ? (
                 <Suspense fallback={<SectionSkeleton compact />}>
                   <ScorecardTab
                     stats={activeStats}
@@ -2316,17 +2427,18 @@ export default function App() {
                     loading={activeLoading}
                   />
                 </Suspense>
-              ) : activeTab === "report" ? (
+              ) : effectiveTab === "report" ? (
                 <Suspense fallback={<SectionSkeleton compact />}>
                   <PostMatchSummary
                     report={isArchiveView ? archiveReport : (latestCompleted?.report ?? null)}
                     loading={activeLoading}
                     error={isArchiveView ? archiveError : null}
                     isLiveMatch={!isArchiveView}
+                    wideLayout={isPrunedArchive}
                   />
                 </Suspense>
-              ) : activeTab === "squads" ? (
-                <SquadsTab stats={activeStats} />
+              ) : effectiveTab === "squads" ? (
+                <SquadsTab stats={activeStats} isArchive={isArchiveView} />
               ) : activeTab === "overs" ? (
                 <OversTab balls={activeBalls} stats={activeStats} />
               ) : activeTab === "graphs" ? (
@@ -2474,6 +2586,10 @@ export default function App() {
                   </div>
                 </div>
               ) : undefined;
+
+            if (isPrunedArchive) {
+              return tabPanel;
+            }
 
             return (
               <>

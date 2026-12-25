@@ -5,12 +5,15 @@ import {
   getBallsSince,
   getCurrentLoopBalls,
   getUpcomingFixtures,
+  incrementMatchViewCount,
   listMatches,
   matchExists,
   MatchNotFoundError,
 } from "../services/matchEngine";
 import { listInternationalTeams } from "../services/internationalTeams";
+import { checkRateLimit } from "../services/rateLimit";
 import { executeSingleDeliverySafe } from "../services/simulator";
+import { broadcastToMatch } from "../ws/hub";
 
 export const matchesRouter = Router();
 
@@ -79,6 +82,32 @@ matchesRouter.get("/:id/balls", async (req, res, next) => {
         ? await getCurrentLoopBalls(matchId)
         : await getBallsSince(matchId, since);
     res.json({ balls });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/matches/:id/view (public, increments persisted view count for this match)
+matchesRouter.post("/:id/view", async (req, res, next) => {
+  const matchId = String(req.params.id);
+  const clientIp = req.ip || "unknown";
+  const rate = checkRateLimit(`view:${clientIp}:${matchId}`, 20, 60_000);
+  if (!rate.allowed) {
+    res.status(429).json({ error: "Too many view updates" });
+    return;
+  }
+  try {
+    const viewCount = await incrementMatchViewCount(matchId);
+    if (viewCount === null) {
+      res.status(404).json({ error: "Match not found" });
+      return;
+    }
+    broadcastToMatch(matchId, {
+      type: "match_views",
+      matchId,
+      viewCount,
+    });
+    res.json({ matchId, viewCount });
   } catch (err) {
     next(err);
   }

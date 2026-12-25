@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { BarChart3, Calendar, Clock, Shield, Trophy, Users } from "lucide-react";
-import type { BallEvent, MatchStatsSnapshot, MatchSummary, UpcomingFixture } from "../types";
+import { BarChart3, Clock, Shield, Users } from "lucide-react";
+import type { BallEvent, MatchStatsSnapshot, MatchSummary } from "../types";
 import { ballBadge } from "./ballBadge";
 import {
   getBatterStyle,
@@ -13,162 +13,73 @@ import { PlayerAvatar, TeamFlag } from "./TeamAssets";
 
 export function InfoTab({
   match,
-  allMatches,
   stats,
-  upcomingFixtures = [],
-  selectedMatchId,
-  onSelectMatch,
+  isPrunedArchive = false,
 }: {
   match: MatchSummary | null;
-  allMatches: MatchSummary[];
   stats: MatchStatsSnapshot | null;
-  upcomingFixtures?: UpcomingFixture[];
-  selectedMatchId?: string;
-  onSelectMatch?: (matchId: string) => void;
+  isPrunedArchive?: boolean;
 }) {
-  const completed = allMatches.filter((m) => m.status === "completed");
   const oversLimit = stats?.oversLimit ?? match?.oversLimit ?? 20;
 
   return (
-    <div className="space-y-2.5">
-      <section className="editorial-card overflow-hidden">
-        <div className="flex items-center gap-2 border-b border-[#E2E8F0] px-4 py-3 dark:border-[#30363D]">
+    <section className="editorial-card overflow-hidden">
+      <div className="flex items-center justify-between gap-2 border-b border-[#E2E8F0] px-4 py-3 dark:border-[#30363D]">
+        <div className="flex items-center gap-2">
           <Shield className="h-4 w-4 text-[#DC2626] dark:text-[#EF4444]" aria-hidden="true" />
           <h2 className="text-[14.5px] font-bold text-[#111827] dark:text-[#F8FAFC]">
             Match Info
           </h2>
         </div>
+        {isPrunedArchive && (
+          <span className="bg-[#EBEEF2] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#64748B] dark:bg-[#21262D] dark:text-[#94A3B8]">
+            Report Archive
+          </span>
+        )}
+      </div>
 
-        <dl className="divide-y divide-[#E2E8F0] text-xs dark:divide-[#30363D]">
-          {[
-            { label: "Match", value: match?.title ?? "International T20 — Live" },
-            ...(match?.venue ? [{ label: "Venue", value: match.venue }] : []),
-            ...(match?.toss?.summary ? [{ label: "Toss", value: match.toss.summary }] : []),
-            { label: "Format", value: `T${oversLimit} (${oversLimit} overs per side)` },
-            { label: "Status", value: (match?.status ?? "live").toUpperCase() },
-            { label: "Powerplay", value: "Overs 1–6 (max 2 fielders outside circle)" },
-            { label: "Bowler Limit", value: "Max 4 overs (24 legal balls) per bowler" },
-            {
-              label: "Cycle / Seq",
-              value: `${match?.matchCycleId ?? `Loop #${stats?.loopCount ?? match?.loopCount ?? 1}`} · Seq #${match?.lastSeq ?? 0}`,
-            },
-          ].map((row) => (
-            <div key={row.label} className="flex items-center justify-between gap-4 px-4 py-2.5">
-              <dt className="shrink-0 font-medium text-[#64748B] dark:text-[#94A3B8]">{row.label}</dt>
-              <dd className="text-right font-semibold tabular-nums text-[#111827] dark:text-[#F8FAFC]">
-                {row.value}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      </section>
-
-      {upcomingFixtures.length > 0 && (
-        <section className="editorial-card overflow-hidden">
-          <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-3 dark:border-[#30363D]">
-            <div className="flex items-center gap-2">
-              <Calendar className="h-4 w-4 text-[#DC2626] dark:text-[#EF4444]" aria-hidden="true" />
-              <h3 className="text-[14px] font-bold text-[#111827] dark:text-[#F8FAFC]">
-                Upcoming Fixtures
-              </h3>
-            </div>
-            <span className="text-[11px] font-semibold tabular-nums text-[#64748B] dark:text-[#94A3B8]">
-              Next {upcomingFixtures.length}
-            </span>
+      <dl className="divide-y divide-[#E2E8F0] text-xs dark:divide-[#30363D]">
+        {[
+          { label: "Match", value: match?.title ?? "International T20 — Live" },
+          ...(match?.venue ? [{ label: "Venue", value: match.venue }] : []),
+          ...(match?.toss?.summary ? [{ label: "Toss", value: match.toss.summary }] : []),
+          ...(match?.result ? [{ label: "Result", value: match.result }] : []),
+          { label: "Format", value: `T${oversLimit} (${oversLimit} overs per side)` },
+          { label: "Status", value: (match?.status ?? "live").toUpperCase() },
+          { label: "Powerplay", value: "Overs 1–6 (max 2 fielders outside circle)" },
+          { label: "Bowler Limit", value: "Max 4 overs (24 legal balls) per bowler" },
+          ...(isPrunedArchive
+            ? [
+                {
+                  label: "Data Kept",
+                  value: "Match report & final result (ball-by-ball pruned after 10 matches)",
+                },
+              ]
+            : []),
+          {
+            label: "Cycle / Seq",
+            value: `${match?.matchCycleId ?? `Loop #${stats?.loopCount ?? match?.loopCount ?? 1}`} · Seq #${match?.lastSeq ?? 0}`,
+          },
+        ].map((row) => (
+          <div key={row.label} className="flex items-center justify-between gap-4 px-4 py-2.5">
+            <dt className="shrink-0 font-medium text-[#64748B] dark:text-[#94A3B8]">{row.label}</dt>
+            <dd className="text-right font-semibold tabular-nums text-[#111827] dark:text-[#F8FAFC]">
+              {row.value}
+            </dd>
           </div>
-
-          <ul className="divide-y divide-[#E2E8F0] dark:divide-[#30363D]">
-            {upcomingFixtures.map((fix) => (
-              <li key={`${fix.position}-${fix.teamA}-${fix.teamB}`} className="px-4 py-2.5 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 font-bold text-[#111827] dark:text-[#F8FAFC]">
-                    <TeamFlag team={fix.teamA} size={18} />
-                    <span>{fix.teamA}</span>
-                    <span className="text-[10.5px] font-medium text-[#64748B]">vs</span>
-                    <TeamFlag team={fix.teamB} size={18} />
-                    <span>{fix.teamB}</span>
-                  </div>
-                  <span className="text-[10.5px] font-semibold uppercase tracking-wide text-[#64748B] dark:text-[#94A3B8]">
-                    #{fix.position} in queue
-                  </span>
-                </div>
-                <p className="mt-1 truncate text-[11px] text-[#64748B] dark:text-[#94A3B8]">
-                  {fix.teamAName} vs {fix.teamBName} · {fix.venue}
-                </p>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {completed.length > 0 && (
-        <section className="editorial-card overflow-hidden">
-          <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-3 dark:border-[#30363D]">
-            <div className="flex items-center gap-2">
-              <Trophy className="h-4 w-4 text-[#475569] dark:text-[#94A3B8]" aria-hidden="true" />
-              <h3 className="text-[14px] font-bold text-[#111827] dark:text-[#F8FAFC]">
-                Completed Matches
-              </h3>
-            </div>
-            <span className="text-[11px] font-semibold tabular-nums text-[#64748B] dark:text-[#94A3B8]">
-              {completed.length} archived
-            </span>
-          </div>
-
-          <ul className="max-h-[420px] divide-y divide-[#E2E8F0] overflow-y-auto dark:divide-[#30363D]">
-            {completed.map((m) => {
-              const s1 = m.inningsScores?.find((s) => s.innings === 1);
-              const s2 = m.inningsScores?.find((s) => s.innings === 2);
-              const isSelected = selectedMatchId === m.id;
-              return (
-                <li key={m.id}>
-                  <button
-                    type="button"
-                    onClick={() => onSelectMatch?.(m.id)}
-                    className={`w-full px-4 py-2.5 text-left text-xs transition ${
-                      isSelected
-                        ? "border-l-2 border-[#DC2626] bg-[#EBEEF2] dark:border-[#EF4444] dark:bg-[#21262D]"
-                        : "hover:bg-[#EBEEF2]/70 dark:hover:bg-[#21262D]/60"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-[#111827] dark:text-[#F8FAFC]">{m.id}</span>
-                      <span className="font-semibold tabular-nums text-[#475569] dark:text-[#94A3B8]">
-                        {m.teamA} {s1 ? `${s1.runs}/${s1.wickets}` : "—"} · {m.teamB}{" "}
-                        {s2 ? `${s2.runs}/${s2.wickets}` : "—"}
-                      </span>
-                    </div>
-                    <div className="mt-0.5 flex items-center justify-between gap-2">
-                      {m.result ? (
-                        <p className="text-[11px] font-medium text-[#15803D] dark:text-[#10B981]">
-                          {m.result}
-                        </p>
-                      ) : (
-                        <span />
-                      )}
-                      {m.completedAt && (
-                        <span className="text-[10px] tabular-nums text-[#64748B] dark:text-[#94A3B8]">
-                          {new Date(m.completedAt).toLocaleString([], {
-                            month: "short",
-                            day: "numeric",
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
-                        </span>
-                      )}
-                    </div>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      )}
-    </div>
+        ))}
+      </dl>
+    </section>
   );
 }
 
-export function SquadsTab({ stats }: { stats: MatchStatsSnapshot | null }) {
+export function SquadsTab({
+  stats,
+  isArchive = false,
+}: {
+  stats: MatchStatsSnapshot | null;
+  isArchive?: boolean;
+}) {
   const teamA = stats?.teamA ?? "IND";
   const teamB = stats?.teamB ?? "AUS";
   const [selectedTeam, setSelectedTeam] = useState<string>(teamA);
@@ -177,6 +88,7 @@ export function SquadsTab({ stats }: { stats: MatchStatsSnapshot | null }) {
   const teamPlayers = getTeamPlayers(activeTeam);
   const teamMeta = getTeamInfo(activeTeam);
   const battingInnings = stats?.innings.find((i) => i.battingTeam === activeTeam);
+  const isArchiveEmpty = isArchive && (stats?.innings?.length ?? 0) === 0;
 
   const roleLabel = (name: string) => {
     const p = teamPlayers.find((pl) => pl.name === name);
@@ -224,6 +136,12 @@ export function SquadsTab({ stats }: { stats: MatchStatsSnapshot | null }) {
           {teamMeta?.membership === "associate" ? "Associate · Demo" : "Demo Roster"}
         </span>
       </div>
+
+      {isArchiveEmpty && (
+        <div className="border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-2 text-[11px] font-medium text-[#64748B] dark:border-[#30363D] dark:bg-[#0D1117] dark:text-[#94A3B8]">
+          Detailed ball-by-ball player stats archived.
+        </div>
+      )}
 
       <ul className="divide-y divide-[#E2E8F0] dark:divide-[#30363D]">
         {lineup.map((name, idx) => {
@@ -274,7 +192,9 @@ export function SquadsTab({ stats }: { stats: MatchStatsSnapshot | null }) {
                   )}
                 </span>
               ) : (
-                <span className="text-[10.5px] text-[#64748B]">Yet to bat</span>
+                <span className="text-[10.5px] text-[#64748B]">
+                  {isArchiveEmpty ? "—" : "Yet to bat"}
+                </span>
               )}
             </li>
           );
