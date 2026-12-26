@@ -9,8 +9,9 @@ import {
   NewsCard,
   toggleBookmarkStorage,
 } from "./NewsCard";
-import { resolvePlayerId } from "./playerMeta";
-import { PlayerAvatar, TeamFlag } from "./TeamAssets";
+import { resolvePlayerId, getPlayerImageUrlById } from "./playerMeta";
+import { useOpenPlayer } from "./PlayerNavContext";
+import { TeamFlag } from "./TeamAssets";
 
 type NewsFilter = "latest" | "top" | "batting" | "bowling" | "record" | "report";
 
@@ -30,6 +31,23 @@ const CATEGORY_LABEL: Record<string, string> = {
   record: "Record",
   report: "Match Report",
 };
+
+function formatPublishedDate(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const dayPart = date.toLocaleDateString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+  const timePart = date.toLocaleTimeString("en-US", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  });
+  return `${dayPart} • ${timePart}`;
+}
 
 function formatTimeAgo(iso: string): string {
   const diffMs = Math.max(0, Date.now() - new Date(iso).getTime());
@@ -69,6 +87,8 @@ export function NewsPage({
   const [detailLoading, setDetailLoading] = useState(false);
   const [savedArticle, setSavedArticle] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [heroImgFailed, setHeroImgFailed] = useState(false);
+  const openPlayer = useOpenPlayer();
 
   const fetchArticles = useCallback(async (nextFilter: NewsFilter, nextPage: number, append: boolean) => {
     if (append) setLoadingMore(true);
@@ -131,6 +151,7 @@ export function NewsPage({
       return;
     }
     setSavedArticle(loadBookmarks().has(selectedArticleId));
+    setHeroImgFailed(false);
     setCopiedLink(false);
     const local = [...liveIncoming, ...articles].find((a) => a.id === selectedArticleId);
     if (local) {
@@ -163,6 +184,37 @@ export function NewsPage({
         )
       : [];
 
+    const statGridCols =
+      statEntries.length === 1
+        ? "grid-cols-1"
+        : statEntries.length === 2
+          ? "grid-cols-2"
+          : statEntries.length === 4 || statEntries.length === 8
+            ? "grid-cols-2 sm:grid-cols-4"
+            : "grid-cols-2 sm:grid-cols-3";
+
+    const rawRuns = Number(detailArticle?.stats?.runs);
+    const rawFours = Number(detailArticle?.stats?.fours);
+    const rawSixes = Number(detailArticle?.stats?.sixes);
+    const boundaryBreakdown =
+      detailArticle?.category === "batting" &&
+      Number.isFinite(rawRuns) &&
+      rawRuns > 0 &&
+      Number.isFinite(rawFours) &&
+      Number.isFinite(rawSixes) &&
+      rawFours >= 0 &&
+      rawSixes >= 0 &&
+      rawFours * 4 + rawSixes * 6 <= rawRuns
+        ? {
+            total: rawRuns,
+            fourRuns: rawFours * 4,
+            sixRuns: rawSixes * 6,
+            otherRuns: Math.max(0, rawRuns - rawFours * 4 - rawSixes * 6),
+            fours: rawFours,
+            sixes: rawSixes,
+          }
+        : null;
+
     const relatedPool = [...liveIncoming, ...articles].filter(
       (a, idx, arr) =>
         a.id !== selectedArticleId && arr.findIndex((x) => x.id === a.id) === idx,
@@ -191,12 +243,26 @@ export function NewsPage({
       detailArticle.body.trim().length > 0 &&
       detailArticle.body.trim() !== detailArticle.summary.trim();
 
+    const heroPlayerId =
+      detailArticle?.playerName && detailArticle?.teamCode
+        ? resolvePlayerId(detailArticle.teamCode, detailArticle.playerName)
+        : null;
+    const heroPhotoUrl =
+      heroPlayerId && !heroImgFailed ? getPlayerImageUrlById(heroPlayerId) : null;
+
+    const handleShareX = () => {
+      if (!detailArticle) return;
+      const text = encodeURIComponent(detailArticle.headline);
+      const url = encodeURIComponent(window.location.href);
+      window.open(`https://x.com/intent/tweet?text=${text}&url=${url}`, "_blank", "noopener,noreferrer");
+    };
+
     return (
       <div className="grid gap-3 lg:grid-cols-[1fr_320px] lg:items-start">
         <div className="space-y-3">
-          <article className="editorial-card overflow-hidden">
-            {/* Top Utility Bar */}
-            <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-2.5 dark:border-[#30363D] sm:px-5">
+          <article className="rounded-none border border-[#E2E8F0] bg-white dark:border-[#30363D] dark:bg-[#161B22]">
+            {/* Minimal Breadcrumb Bar */}
+            <div className="flex items-center justify-between border-b border-[#E2E8F0] px-5 py-2.5 dark:border-[#30363D] sm:px-8">
               <button
                 type="button"
                 onClick={onBackToList}
@@ -205,56 +271,29 @@ export function NewsPage({
                 <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>All News</span>
               </button>
-
               {detailArticle && (
-                <div className="flex items-center gap-2">
-                  <span className="border border-[#DC2626]/30 bg-[#FEF2F2] px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[#DC2626] dark:border-[#EF4444]/30 dark:bg-[#EF4444]/10 dark:text-[#EF4444]">
-                    {CATEGORY_LABEL[detailArticle.category] ?? detailArticle.category}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setSavedArticle(toggleBookmarkStorage(detailArticle.id))}
-                    aria-label={savedArticle ? "Remove bookmark" : "Bookmark story"}
-                    title={savedArticle ? "Saved" : "Save story"}
-                    className={`inline-flex h-7 w-7 items-center justify-center border transition ${
-                      savedArticle
-                        ? "border-[#DC2626] bg-[#FEF2F2] text-[#DC2626] dark:border-[#EF4444] dark:bg-[#EF4444]/10 dark:text-[#EF4444]"
-                        : "border-[#E2E8F0] text-[#475569] hover:border-[#CBD5E1] hover:text-[#111827] dark:border-[#30363D] dark:text-[#94A3B8] dark:hover:text-white"
-                    }`}
-                  >
-                    <Bookmark className="h-3.5 w-3.5" fill={savedArticle ? "currentColor" : "none"} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyLink()}
-                    aria-label="Copy article link"
-                    title={copiedLink ? "Link copied" : "Copy link"}
-                    className="inline-flex h-7 items-center gap-1 border border-[#E2E8F0] px-2 text-[11px] font-semibold text-[#475569] transition hover:border-[#CBD5E1] hover:text-[#111827] dark:border-[#30363D] dark:text-[#94A3B8] dark:hover:text-white"
-                  >
-                    {copiedLink ? (
-                      <>
-                        <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
-                        <span>Copied</span>
-                      </>
-                    ) : (
-                      <>
-                        <Share2 className="h-3 w-3" />
-                        <span className="hidden sm:inline">Share</span>
-                      </>
-                    )}
-                  </button>
-                </div>
+                <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+                  {estimateReadMinutes(detailArticle)} min read · {CATEGORY_LABEL[detailArticle.category] ?? detailArticle.category}
+                </span>
               )}
             </div>
 
             {detailLoading ? (
               <div aria-busy="true">
                 <div className="loading-progress-bar" aria-hidden="true" />
-                <div className="space-y-3 p-5 sm:p-6">
-                  <div className="skeleton-shimmer h-28 w-full" />
-                  <div className="skeleton-shimmer h-7 w-3/4" />
-                  <div className="skeleton-shimmer h-4 w-full" />
-                  <div className="skeleton-shimmer h-20 w-full" />
+                <div className="space-y-4 px-5 py-6 sm:px-8 sm:py-7">
+                  <div className="skeleton-shimmer h-3.5 w-48" />
+                  <div className="skeleton-shimmer h-9 w-5/6" />
+                  <div className="skeleton-shimmer h-4 w-64" />
+                  <div className="flex gap-2">
+                    <div className="skeleton-shimmer h-8 w-20" />
+                    <div className="skeleton-shimmer h-8 w-20" />
+                  </div>
+                  <div className="skeleton-shimmer aspect-[16/9] w-full" />
+                  <div className="space-y-2 pt-2">
+                    <div className="skeleton-shimmer h-4 w-full" />
+                    <div className="skeleton-shimmer h-4 w-5/6" />
+                  </div>
                 </div>
               </div>
             ) : !detailArticle ? (
@@ -272,122 +311,274 @@ export function NewsPage({
               </div>
             ) : (
               <div>
-                {/* Compact Editorial Hero Banner */}
-                {(detailArticle.teamCode || detailArticle.playerName) && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] bg-[#0F172A] px-5 py-4 text-white dark:border-[#30363D] dark:bg-[#0D1117] sm:px-6">
-                    <div className="flex items-center gap-3">
-                      {detailArticle.playerName && detailArticle.teamCode ? (
-                        <PlayerAvatar
-                          playerId={resolvePlayerId(detailArticle.teamCode, detailArticle.playerName)}
-                          team={detailArticle.teamCode}
-                          name={detailArticle.playerName}
-                          shape="square"
-                          className="h-14 w-14 rounded-none border border-white/20 bg-slate-800"
-                        />
-                      ) : detailArticle.teamCode ? (
-                        <div className="flex items-center gap-2">
-                          <TeamFlag team={detailArticle.teamCode} size={36} />
-                          {detailArticle.opponentCode && (
-                            <>
-                              <span className="text-[11px] font-bold uppercase tracking-widest text-slate-400">
-                                vs
-                              </span>
-                              <TeamFlag team={detailArticle.opponentCode} size={36} />
-                            </>
-                          )}
-                        </div>
-                      ) : null}
+                <div className="px-5 py-6 sm:px-8 sm:py-7">
+                  {/* Series / Milestone Kicker */}
+                  <p className="text-[11px] font-bold uppercase tracking-[0.06em] text-[#475569] dark:text-[#94A3B8]">
+                    {getKickerLabel(detailArticle.category)}
+                    {detailArticle.teamCode && detailArticle.opponentCode
+                      ? ` • ${detailArticle.teamCode} vs ${detailArticle.opponentCode}`
+                      : ""}
+                    {detailArticle.loopCount > 0 ? `, MATCH #${detailArticle.loopCount}` : ""}
+                  </p>
 
-                      <div className="min-w-0">
-                        <p className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-[#F87171]">
-                          {getKickerLabel(detailArticle.category)}
-                          {detailArticle.loopCount > 0 ? ` · Match #${detailArticle.loopCount}` : ""}
-                        </p>
-                        <p className="mt-0.5 text-sm font-extrabold tracking-tight text-white">
-                          {detailArticle.playerName
-                            ? `${detailArticle.playerName}${detailArticle.teamCode ? ` (${detailArticle.teamCode})` : ""}`
-                            : detailArticle.teamCode && detailArticle.opponentCode
-                              ? `${detailArticle.teamCode} vs ${detailArticle.opponentCode}`
-                              : detailArticle.teamCode ?? "Krikbuzz Match Desk"}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-300">
-                      <span
-                        className={`inline-block h-1.5 w-1.5 ${
-                          detailArticle.archiveMatchId ? "bg-slate-400" : "bg-[#EF4444]"
-                        }`}
-                      />
-                      <span>{detailArticle.archiveMatchId ? "Completed Match" : "Live Match"}</span>
-                    </div>
-                  </div>
-                )}
-
-                {/* Article Content */}
-                <div className="p-5 sm:p-6">
-                  <h1 className="text-[22px] font-black leading-tight tracking-tight text-[#111827] dark:text-[#F8FAFC] sm:text-[26px]">
+                  {/* Large Bold Headline */}
+                  <h1 className="mt-2 text-[26px] font-black leading-[1.12] tracking-[-0.02em] text-[#111827] dark:text-[#F8FAFC] sm:text-[36px]">
                     {detailArticle.headline}
                   </h1>
 
-                  <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-[#E2E8F0] pb-3.5 text-[11.5px] font-medium text-[#64748B] dark:border-[#30363D] dark:text-[#94A3B8]">
-                    <span>{formatTimeAgo(detailArticle.publishedAt)}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      {detailArticle.source === "ai" ? "AI-assisted recap" : "Verified Match Desk"}
+                  {/* Byline */}
+                  <p className="mt-3 text-[12.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+                    by{" "}
+                    <span className="font-semibold text-[#1D4ED8] dark:text-[#60A5FA]">
+                      {detailArticle.source === "ai" ? "Krikbuzz AI Desk" : "Krikbuzz Desk"}
                     </span>
-                    <span aria-hidden="true">·</span>
-                    <span>{estimateReadMinutes(detailArticle)} min read</span>
-                    {detailArticle.teamCode && detailArticle.opponentCode && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="inline-flex items-center gap-1 font-semibold text-[#334155] dark:text-[#CBD5E1]">
-                          <TeamFlag team={detailArticle.teamCode} size={13} />
-                          <span>{detailArticle.teamCode}</span>
-                          <span className="text-[#94A3B8]">vs</span>
-                          <TeamFlag team={detailArticle.opponentCode} size={13} />
-                          <span>{detailArticle.opponentCode}</span>
-                        </span>
-                      </>
+                    <span className="mx-1.5" aria-hidden="true">•</span>
+                    <span>Published on {formatPublishedDate(detailArticle.publishedAt)}</span>
+                  </p>
+
+                  {/* Crisp Action Buttons Row (matching reference style) */}
+                  <div className="mt-4 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyLink()}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-none bg-[#3B5998] px-3 text-[12px] font-bold text-white transition hover:bg-[#2F477A]"
+                    >
+                      {copiedLink ? (
+                        <>
+                          <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Share</span>
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleShareX}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-none bg-[#0F1419] px-3 text-[12px] font-bold text-white transition hover:bg-[#272C30] dark:border dark:border-[#30363D]"
+                    >
+                      <span className="text-[13px] font-black leading-none" aria-hidden="true">
+                        𝕏
+                      </span>
+                      <span>Post</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setSavedArticle(toggleBookmarkStorage(detailArticle.id))}
+                      aria-label={savedArticle ? "Remove bookmark" : "Bookmark story"}
+                      className={`inline-flex h-8 items-center gap-1.5 rounded-none border px-3 text-[12px] font-bold transition ${
+                        savedArticle
+                          ? "border-[#DC2626] bg-[#FEF2F2] text-[#DC2626] dark:border-[#EF4444] dark:bg-[#EF4444]/10 dark:text-[#EF4444]"
+                          : "border-[#CBD5E1] bg-white text-[#334155] hover:border-[#111827] hover:text-[#111827] dark:border-[#30363D] dark:bg-[#0D1117] dark:text-[#CBD5E1] dark:hover:text-white"
+                      }`}
+                    >
+                      <Bookmark
+                        className="h-3.5 w-3.5"
+                        fill={savedArticle ? "currentColor" : "none"}
+                        aria-hidden="true"
+                      />
+                      <span>{savedArticle ? "Saved" : "Save"}</span>
+                    </button>
+                  </div>
+
+                  {/* Full-Width Featured Visual Frame + Caption */}
+                  <figure className="mt-5">
+                    <div
+                      onClick={
+                        heroPlayerId && openPlayer
+                          ? () => openPlayer(heroPlayerId)
+                          : undefined
+                      }
+                      className={`relative aspect-[16/9] w-full overflow-hidden rounded-none bg-[#0F172A] sm:aspect-[16/8] ${
+                        heroPlayerId && openPlayer ? "cursor-pointer" : ""
+                      }`}
+                    >
+                      {heroPhotoUrl ? (
+                        <>
+                          {/* Ambient blurred backdrop from the same real portrait */}
+                          <img
+                            src={heroPhotoUrl}
+                            alt=""
+                            aria-hidden="true"
+                            className="absolute inset-0 h-full w-full scale-110 object-cover object-top opacity-30 blur-2xl"
+                          />
+                          <div className="relative flex h-full w-full flex-col items-center justify-end sm:flex-row sm:items-end sm:justify-between sm:px-10">
+                            <div className="hidden pb-8 sm:block">
+                              <span className="inline-flex items-center gap-1.5 border border-white/20 bg-black/40 px-2.5 py-1 text-[10.5px] font-extrabold uppercase tracking-wider text-white">
+                                <span
+                                  className={`h-1.5 w-1.5 ${
+                                    detailArticle.archiveMatchId ? "bg-slate-400" : "bg-[#EF4444]"
+                                  }`}
+                                />
+                                {detailArticle.archiveMatchId ? "Final Result" : "Live Match"}
+                              </span>
+                              <p className="mt-3 text-2xl font-black tracking-tight text-white lg:text-3xl">
+                                {detailArticle.playerName}
+                              </p>
+                              <div className="mt-1.5 flex items-center gap-2 text-xs font-bold text-slate-200">
+                                {detailArticle.teamCode && (
+                                  <TeamFlag team={detailArticle.teamCode} size={18} />
+                                )}
+                                <span>{detailArticle.teamCode}</span>
+                                {detailArticle.opponentCode && (
+                                  <>
+                                    <span className="text-slate-400">vs</span>
+                                    <TeamFlag team={detailArticle.opponentCode} size={18} />
+                                    <span>{detailArticle.opponentCode}</span>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                            <img
+                              src={heroPhotoUrl}
+                              alt={detailArticle.playerName ?? detailArticle.headline}
+                              onError={() => setHeroImgFailed(true)}
+                              className="h-[92%] w-auto max-w-[85%] object-contain object-bottom drop-shadow-2xl"
+                            />
+                          </div>
+                        </>
+                      ) : (
+                        <div className="flex h-full w-full flex-col items-center justify-center gap-4 bg-[#111827] px-6 text-center">
+                          <div className="flex items-center gap-5 sm:gap-7">
+                            {detailArticle.teamCode && (
+                              <div className="flex flex-col items-center gap-2">
+                                <TeamFlag team={detailArticle.teamCode} size={56} />
+                                <span className="text-xs font-black tracking-widest text-white">
+                                  {detailArticle.teamCode}
+                                </span>
+                              </div>
+                            )}
+                            {detailArticle.teamCode && detailArticle.opponentCode && (
+                              <span className="text-sm font-black uppercase tracking-[0.2em] text-slate-400">
+                                vs
+                              </span>
+                            )}
+                            {detailArticle.opponentCode && (
+                              <div className="flex flex-col items-center gap-2">
+                                <TeamFlag team={detailArticle.opponentCode} size={56} />
+                                <span className="text-xs font-black tracking-widest text-white">
+                                  {detailArticle.opponentCode}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                          {detailArticle.playerName && (
+                            <p className="text-lg font-black tracking-tight text-white">
+                              {detailArticle.playerName}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    <figcaption className="mt-2 text-[12.5px] leading-snug text-[#64748B] dark:text-[#94A3B8]">
+                      {detailArticle.summary} © Krikbuzz Live
+                    </figcaption>
+                  </figure>
+
+                  {/* Body Copy */}
+                  <div className="mt-5 max-w-[68ch] space-y-4 text-[15.5px] leading-[1.78] text-[#1F2937] dark:text-[#CBD5E1]">
+                    {hasDistinctBody ? (
+                      <div className="whitespace-pre-line">{detailArticle.body}</div>
+                    ) : (
+                      <p>{detailArticle.summary}</p>
                     )}
                   </div>
 
-                  {/* Lead Standfirst */}
-                  <p className="mt-4 border-l-[3px] border-[#DC2626] bg-[#F8FAFC] px-3.5 py-2.5 text-[14px] font-semibold leading-relaxed text-[#1E293B] dark:border-[#EF4444] dark:bg-[#0D1117] dark:text-[#E2E8F0]">
-                    {detailArticle.summary}
-                  </p>
-
-                  {/* Body Copy */}
-                  {hasDistinctBody && (
-                    <div className="mt-4 max-w-[68ch] space-y-3 whitespace-pre-line text-[14px] leading-[1.7] text-[#334155] dark:text-[#CBD5E1]">
-                      {detailArticle.body}
-                    </div>
-                  )}
-
-                  {/* Verified Figures Grid */}
+                  {/* Verified Figures Grid (adaptive columns — zero orphan squares) */}
                   {statEntries.length > 0 && (
-                    <div className="mt-5">
-                      <div className="mb-2 flex items-center gap-2.5">
+                    <div className="mt-7">
+                      <div className="mb-2.5 flex items-center gap-2.5">
                         <h2 className="shrink-0 text-[10.5px] font-extrabold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
                           Key Figures
                         </h2>
-                        <div className="h-px flex-1 border-t border-dashed border-[#CBD5E1] dark:border-[#30363D]" />
+                        <div className="h-px flex-1 border-t border-[#E2E8F0] dark:border-[#30363D]" />
                       </div>
-                      <dl className="grid grid-cols-2 gap-px border border-[#E2E8F0] bg-[#E2E8F0] dark:border-[#30363D] dark:bg-[#30363D] sm:grid-cols-3 md:grid-cols-4">
+                      <dl
+                        className={`grid ${statGridCols} gap-px border border-[#E2E8F0] bg-[#E2E8F0] dark:border-[#30363D] dark:bg-[#30363D]`}
+                      >
                         {statEntries.map(([k, v]) => (
                           <div
                             key={k}
-                            className="bg-white px-3.5 py-2.5 dark:bg-[#161B22]"
+                            className="bg-[#F8FAFC] px-4 py-3 transition hover:bg-[#F1F5F9] dark:bg-[#0D1117] dark:hover:bg-[#1C222B]"
                           >
                             <dt className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
                               {k.replace(/([A-Z])/g, " $1").replace(/_/g, " ")}
                             </dt>
-                            <dd className="mt-0.5 text-[18px] font-black leading-tight tabular-nums text-[#111827] dark:text-[#F8FAFC]">
+                            <dd className="mt-1 text-[20px] font-black leading-tight tabular-nums text-[#111827] dark:text-[#F8FAFC]">
                               {String(v === "simulation_record" ? "Sim Record" : v)}
                             </dd>
                           </div>
                         ))}
                       </dl>
+
+                      {/* Runs Breakdown Bar (derived strictly from verified runs, 4s, 6s) */}
+                      {boundaryBreakdown && (
+                        <div className="mt-2.5 border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3 dark:border-[#30363D] dark:bg-[#0D1117]">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px]">
+                            <span className="font-extrabold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+                              Scoring Breakdown
+                            </span>
+                            <span className="font-bold tabular-nums text-[#111827] dark:text-[#F8FAFC]">
+                              {boundaryBreakdown.fourRuns + boundaryBreakdown.sixRuns} of{" "}
+                              {boundaryBreakdown.total} in boundaries (
+                              {Math.round(
+                                ((boundaryBreakdown.fourRuns + boundaryBreakdown.sixRuns) /
+                                  boundaryBreakdown.total) *
+                                  100,
+                              )}
+                              %)
+                            </span>
+                          </div>
+                          <div className="mt-2 flex h-2 w-full overflow-hidden bg-[#E2E8F0] dark:bg-[#21262D]">
+                            {boundaryBreakdown.fourRuns > 0 && (
+                              <div
+                                className="h-full bg-[#1D4ED8] dark:bg-[#3B82F6]"
+                                style={{
+                                  width: `${(boundaryBreakdown.fourRuns / boundaryBreakdown.total) * 100}%`,
+                                }}
+                                title={`Fours: ${boundaryBreakdown.fourRuns} runs`}
+                              />
+                            )}
+                            {boundaryBreakdown.sixRuns > 0 && (
+                              <div
+                                className="h-full bg-[#6D28D9] dark:bg-[#8B5CF6]"
+                                style={{
+                                  width: `${(boundaryBreakdown.sixRuns / boundaryBreakdown.total) * 100}%`,
+                                }}
+                                title={`Sixes: ${boundaryBreakdown.sixRuns} runs`}
+                              />
+                            )}
+                            {boundaryBreakdown.otherRuns > 0 && (
+                              <div
+                                className="h-full bg-[#94A3B8] dark:bg-[#475569]"
+                                style={{
+                                  width: `${(boundaryBreakdown.otherRuns / boundaryBreakdown.total) * 100}%`,
+                                }}
+                                title={`Running: ${boundaryBreakdown.otherRuns} runs`}
+                              />
+                            )}
+                          </div>
+                          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-medium tabular-nums text-[#475569] dark:text-[#94A3B8]">
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className="h-2 w-2 bg-[#1D4ED8] dark:bg-[#3B82F6]" />
+                              {boundaryBreakdown.fours}×4 ({boundaryBreakdown.fourRuns})
+                            </span>
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className="h-2 w-2 bg-[#6D28D9] dark:bg-[#8B5CF6]" />
+                              {boundaryBreakdown.sixes}×6 ({boundaryBreakdown.sixRuns})
+                            </span>
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className="h-2 w-2 bg-[#94A3B8] dark:bg-[#475569]" />
+                              Running ({boundaryBreakdown.otherRuns})
+                            </span>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -400,9 +591,12 @@ export function NewsPage({
                 </div>
 
                 {/* Integrated Match Action Footer */}
-                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8F0] bg-[#F8FAFC] px-5 py-3 dark:border-[#30363D] dark:bg-[#0D1117] sm:px-6">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8F0] bg-[#F8FAFC] px-5 py-3.5 dark:border-[#30363D] dark:bg-[#0D1117] sm:px-8">
                   <div className="flex items-center gap-2 text-xs text-[#475569] dark:text-[#94A3B8]">
                     {detailArticle.teamCode && <TeamFlag team={detailArticle.teamCode} size={18} />}
+                    {detailArticle.opponentCode && (
+                      <TeamFlag team={detailArticle.opponentCode} size={18} />
+                    )}
                     <span className="font-bold text-[#111827] dark:text-[#F8FAFC]">
                       {detailArticle.teamCode && detailArticle.opponentCode
                         ? `${detailArticle.teamCode} vs ${detailArticle.opponentCode}`
@@ -650,7 +844,7 @@ function SimulationRecordsCard({
   }
 
   return (
-    <aside className="editorial-card overflow-hidden">
+    <aside className="editorial-card overflow-hidden lg:sticky lg:top-[88px] lg:self-start">
       <div className="border-b border-[#E2E8F0] px-4 py-3 dark:border-[#30363D]">
         <div className="flex items-center gap-2">
           <Trophy className="h-4 w-4 text-[#DC2626] dark:text-[#EF4444]" aria-hidden="true" />

@@ -2516,9 +2516,11 @@ export default function App() {
               ) : activeTab === "ranks" ? (
                 <Suspense fallback={<SectionSkeleton compact />}>
                   <LeaderboardTab
+                    matchId={selectedMatchId}
                     entries={leaderboard}
                     currentUserId={user?.id}
                     lastScored={lastScored}
+                    refreshTick={dynamicPredTick}
                   />
                 </Suspense>
               ) : activeTab === "chat" ? (
