@@ -75,17 +75,29 @@ const SummaryTab = lazy(() =>
 
 function SectionSkeleton({ compact = false }: { compact?: boolean }) {
   return (
-    <div aria-busy="true" className="editorial-card space-y-2.5 p-4">
-      <div className="h-4 w-1/3 animate-pulse bg-slate-200 dark:bg-[#21262D]" />
-      <div
-        className={`${compact ? "h-24" : "h-48"} w-full animate-pulse bg-slate-200/80 dark:bg-[#21262D]/80`}
-      />
-      {!compact && (
-        <div className="grid grid-cols-2 gap-2.5">
-          <div className="h-24 animate-pulse bg-slate-200/70 dark:bg-[#21262D]/70" />
-          <div className="h-24 animate-pulse bg-slate-200/70 dark:bg-[#21262D]/70" />
+    <div
+      aria-busy="true"
+      aria-label="Loading section"
+      className="editorial-card overflow-hidden"
+    >
+      <div className="loading-progress-bar" aria-hidden="true" />
+      <div className="space-y-3 p-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="skeleton-shimmer h-4 w-1/3" />
+          <div className="skeleton-shimmer h-3 w-16" />
         </div>
-      )}
+        <div className={`skeleton-shimmer w-full ${compact ? "h-24" : "h-44"}`} />
+        {!compact && (
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div className="skeleton-shimmer h-24" />
+            <div className="skeleton-shimmer h-24" />
+          </div>
+        )}
+        <div className="space-y-2 pt-1">
+          <div className="skeleton-shimmer h-3 w-5/6" />
+          <div className="skeleton-shimmer h-3 w-2/3" />
+        </div>
+      </div>
     </div>
   );
 }
@@ -1954,7 +1966,13 @@ export default function App() {
         ) : (
           <>
         {/* Combined Match Hero Scoreboard + Tab Bar Card */}
-        <section className="editorial-card overflow-hidden" aria-live="polite">
+        <section className="editorial-card relative overflow-hidden" aria-live="polite">
+          {activeLoading && (
+            <div
+              className="loading-progress-bar absolute inset-x-0 top-0 z-10"
+              aria-hidden="true"
+            />
+          )}
           <div className="px-3.5 py-3 sm:px-5 sm:py-4">
             {/* Top row: status badge + title/venue (desktop/tablet) */}
             <div className="hidden flex-wrap items-center justify-between gap-2 sm:flex">
@@ -2588,7 +2606,11 @@ export default function App() {
               ) : undefined;
 
             if (isPrunedArchive) {
-              return tabPanel;
+              return (
+                <div key={`pruned-${selectedMatchId}-${effectiveTab}`} className="animate-content-in">
+                  {tabPanel}
+                </div>
+              );
             }
 
             return (

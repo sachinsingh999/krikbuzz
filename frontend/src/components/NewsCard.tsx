@@ -60,6 +60,7 @@ export function NewsCard({
 }) {
   const [saved, setSaved] = useState<boolean>(() => loadBookmarks().has(article.id));
   const [imgFailed, setImgFailed] = useState(false);
+  const [imgLoaded, setImgLoaded] = useState(false);
 
   const playerPhotoUrl =
     article.playerName && article.teamCode
@@ -81,15 +82,26 @@ export function NewsCard({
           {/* Left Landscape Thumbnail */}
           <div className="relative h-[76px] w-[104px] shrink-0 overflow-hidden rounded-md bg-[#0F172A] sm:h-[88px] sm:w-[132px]">
             {showPlayerPhoto ? (
-              <img
-                src={playerPhotoUrl!}
-                alt={article.playerName ?? article.headline}
-                loading="lazy"
-                decoding="async"
-                referrerPolicy="no-referrer"
-                onError={() => setImgFailed(true)}
-                className="h-full w-full object-cover object-top transition duration-200 group-hover:scale-[1.03]"
-              />
+              <>
+                {!imgLoaded && (
+                  <span
+                    className="skeleton-shimmer absolute inset-0"
+                    aria-hidden="true"
+                  />
+                )}
+                <img
+                  src={playerPhotoUrl!}
+                  alt={article.playerName ?? article.headline}
+                  loading="lazy"
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                  onLoad={() => setImgLoaded(true)}
+                  onError={() => setImgFailed(true)}
+                  className={`relative h-full w-full object-cover object-top transition duration-300 group-hover:scale-[1.03] ${
+                    imgLoaded ? "opacity-100" : "opacity-0"
+                  }`}
+                />
+              </>
             ) : (
               <div className="flex h-full w-full items-center justify-center gap-1.5 bg-[#111827] px-2">
                 {article.teamCode && <TeamFlag team={article.teamCode} size={28} />}

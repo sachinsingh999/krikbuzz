@@ -22,13 +22,70 @@ export function PostMatchSummary({
 }: PostMatchSummaryProps) {
   if (loading && !report) {
     if (hideMatchResult) {
-      return <div className="editorial-card h-24 animate-pulse" aria-busy="true" />;
+      return (
+        <div className="editorial-card overflow-hidden" aria-busy="true">
+          <div className="loading-progress-bar" aria-hidden="true" />
+          <div className="flex items-center gap-3 p-4">
+            <div className="skeleton-shimmer h-10 w-10 shrink-0 rounded-full" />
+            <div className="flex-1 space-y-2">
+              <div className="skeleton-shimmer h-3.5 w-1/3" />
+              <div className="skeleton-shimmer h-3 w-4/5" />
+            </div>
+          </div>
+        </div>
+      );
     }
-    return (
-      <div className="space-y-0 divide-y divide-[#D5DAE0] dark:divide-[#30363D] sm:space-y-1.5 sm:divide-y-0" aria-busy="true">
-        <div className="editorial-card h-32 animate-pulse" />
-        <div className="editorial-card h-24 animate-pulse" />
-        <div className="editorial-card h-44 animate-pulse" />
+    const leftSkeleton = (
+      <div className="space-y-2">
+        <div className="editorial-card overflow-hidden">
+          <div className="loading-progress-bar" aria-hidden="true" />
+          <div className="space-y-3 p-4 sm:p-5">
+            <div className="skeleton-shimmer h-4 w-1/4" />
+            <div className="skeleton-shimmer h-7 w-2/3" />
+            <div className="grid grid-cols-2 gap-3 pt-2">
+              <div className="skeleton-shimmer h-14" />
+              <div className="skeleton-shimmer h-14" />
+            </div>
+          </div>
+        </div>
+        <div className="editorial-card space-y-2.5 p-4 sm:p-5">
+          <div className="skeleton-shimmer h-4 w-1/3" />
+          <div className="skeleton-shimmer h-3 w-full" />
+          <div className="skeleton-shimmer h-3 w-5/6" />
+          <div className="skeleton-shimmer h-3 w-3/4" />
+        </div>
+      </div>
+    );
+    const rightSkeleton = (
+      <div className="space-y-2">
+        <div className="editorial-card space-y-3 p-4 sm:p-5">
+          <div className="flex items-center gap-3">
+            <div className="skeleton-shimmer h-12 w-12 shrink-0 rounded-full" />
+            <div className="flex-1 space-y-2">
+              <div className="skeleton-shimmer h-4 w-1/2" />
+              <div className="skeleton-shimmer h-3 w-1/4" />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5 pt-2">
+            <div className="skeleton-shimmer h-12" />
+            <div className="skeleton-shimmer h-12" />
+          </div>
+        </div>
+        <div className="editorial-card grid grid-cols-2 gap-2 p-4">
+          <div className="skeleton-shimmer h-14" />
+          <div className="skeleton-shimmer h-14" />
+        </div>
+      </div>
+    );
+    return wideLayout ? (
+      <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-12" aria-busy="true">
+        <div className="lg:col-span-7">{leftSkeleton}</div>
+        <div className="lg:col-span-5">{rightSkeleton}</div>
+      </div>
+    ) : (
+      <div className="space-y-2" aria-busy="true">
+        {leftSkeleton}
+        {rightSkeleton}
       </div>
     );
   }

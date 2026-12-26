@@ -324,16 +324,50 @@ export function LiveCardView({
 
   if (loading && balls.length === 0) {
     return (
-      <div className="grid gap-0 lg:grid-cols-12 lg:gap-1.5" aria-busy="true">
-        <div className="space-y-0 lg:col-span-7 lg:space-y-1.5">
-          <div className="h-36 animate-pulse bg-slate-200/70 dark:bg-slate-800/70" />
-          <div className="h-28 animate-pulse bg-slate-200/70 dark:bg-slate-800/70" />
-          <div className="h-64 animate-pulse bg-slate-200/70 dark:bg-slate-800/70" />
+      <div className="grid gap-0 lg:grid-cols-12 lg:gap-1.5" aria-busy="true" aria-label="Loading match">
+        <div className="space-y-1.5 lg:col-span-7">
+          <div className="editorial-card overflow-hidden">
+            <div className="loading-progress-bar" aria-hidden="true" />
+            <div className="space-y-2.5 p-3.5">
+              <div className="skeleton-shimmer h-3.5 w-1/4" />
+              <div className="flex items-center gap-3">
+                <div className="skeleton-shimmer h-7 w-7 rounded-full" />
+                <div className="skeleton-shimmer h-4 flex-1" />
+                <div className="skeleton-shimmer h-4 w-16" />
+              </div>
+              <div className="flex items-center gap-3">
+                <div className="skeleton-shimmer h-7 w-7 rounded-full" />
+                <div className="skeleton-shimmer h-4 flex-1" />
+                <div className="skeleton-shimmer h-4 w-16" />
+              </div>
+              <div className="skeleton-shimmer mt-2 h-8 w-full" />
+            </div>
+          </div>
+          <div className="editorial-card space-y-3 p-3.5">
+            <div className="flex items-center justify-between">
+              <div className="skeleton-shimmer h-4 w-44" />
+              <div className="skeleton-shimmer h-4 w-14" />
+            </div>
+            {Array.from({ length: 5 }).map((_, i) => (
+              <div key={i} className="flex items-start gap-3 border-t border-[#E2E8F0] pt-3 dark:border-[#30363D]">
+                <div className="skeleton-shimmer h-7 w-7 shrink-0 rounded-full" />
+                <div className="flex-1 space-y-1.5">
+                  <div className="skeleton-shimmer h-3.5 w-2/5" />
+                  <div className="skeleton-shimmer h-3 w-full" />
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
-        <div className="space-y-0 lg:col-span-5 lg:space-y-1.5">
-          <div className="h-44 animate-pulse bg-slate-200/70 dark:bg-slate-800/70" />
-          <div className="h-56 animate-pulse bg-slate-200/70 dark:bg-slate-800/70" />
-          <div className="h-36 animate-pulse bg-slate-200/70 dark:bg-slate-800/70" />
+        <div className="hidden space-y-1.5 lg:col-span-5 lg:block">
+          <div className="editorial-card space-y-2.5 p-4">
+            <div className="skeleton-shimmer h-4 w-1/3" />
+            <div className="skeleton-shimmer h-32 w-full" />
+          </div>
+          <div className="editorial-card space-y-2.5 p-4">
+            <div className="skeleton-shimmer h-4 w-2/5" />
+            <div className="skeleton-shimmer h-44 w-full" />
+          </div>
         </div>
       </div>
     );

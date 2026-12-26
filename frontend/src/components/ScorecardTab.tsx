@@ -22,9 +22,29 @@ export function ScorecardTab({ stats, balls = [], loading = false }: ScorecardTa
 
   if (loading && !activeInnings) {
     return (
-      <div className="space-y-0 divide-y divide-[#D5DAE0] dark:divide-[#30363D] sm:space-y-1.5 sm:divide-y-0" aria-busy="true">
-        <div className="editorial-card h-56 animate-pulse" />
-        <div className="editorial-card h-44 animate-pulse" />
+      <div className="space-y-1.5" aria-busy="true" aria-label="Loading scorecard">
+        <div className="editorial-card overflow-hidden">
+          <div className="loading-progress-bar" aria-hidden="true" />
+          <div className="space-y-2.5 p-4">
+            <div className="flex justify-between">
+              <div className="skeleton-shimmer h-4 w-32" />
+              <div className="skeleton-shimmer h-4 w-20" />
+            </div>
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="flex items-center gap-3 pt-1">
+                <div className="skeleton-shimmer h-6 w-6 rounded-full" />
+                <div className="skeleton-shimmer h-3.5 flex-1" />
+                <div className="skeleton-shimmer h-3.5 w-24" />
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="editorial-card space-y-2.5 p-4">
+          <div className="skeleton-shimmer h-4 w-28" />
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="skeleton-shimmer h-3.5 w-full" />
+          ))}
+        </div>
       </div>
     );
   }

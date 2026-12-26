@@ -21,9 +21,19 @@ export function SummaryTab({ stats, summaries, loading }: SummaryTabProps) {
 
   if (loading && inningsList.length === 0 && summaries.length === 0) {
     return (
-      <div className="space-y-4" aria-busy="true">
-        <div className="h-36 animate-pulse rounded-md bg-slate-200/70 dark:bg-slate-800/70" />
-        <div className="h-36 animate-pulse rounded-md bg-slate-200/70 dark:bg-slate-800/70" />
+      <div className="space-y-2.5" aria-busy="true" aria-label="Loading highlights">
+        <div className="editorial-card overflow-hidden">
+          <div className="loading-progress-bar" aria-hidden="true" />
+          <div className="space-y-2.5 p-4">
+            <div className="skeleton-shimmer h-4 w-1/3" />
+            <div className="skeleton-shimmer h-3 w-full" />
+            <div className="skeleton-shimmer h-3 w-5/6" />
+          </div>
+        </div>
+        <div className="editorial-card space-y-2.5 p-4">
+          <div className="skeleton-shimmer h-4 w-1/4" />
+          <div className="skeleton-shimmer h-20 w-full" />
+        </div>
       </div>
     );
   }

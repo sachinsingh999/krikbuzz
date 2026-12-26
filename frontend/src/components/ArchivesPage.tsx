@@ -103,9 +103,19 @@ export function ArchivesPage({ allMatches, loading, onOpenMatch }: ArchivesPageP
 
       {/* Completed Matches Grid */}
       {loading && completed.length === 0 ? (
-        <div className="grid gap-2.5 md:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-2.5 md:grid-cols-2 lg:grid-cols-3" aria-busy="true" aria-label="Loading archives">
           {Array.from({ length: 6 }).map((_, i) => (
-            <div key={i} className="editorial-card h-40 animate-pulse" />
+            <div key={i} className="editorial-card overflow-hidden p-4">
+              <div className="space-y-3">
+                <div className="flex justify-between">
+                  <div className="skeleton-shimmer h-3 w-20" />
+                  <div className="skeleton-shimmer h-3 w-12" />
+                </div>
+                <div className="skeleton-shimmer h-5 w-3/4" />
+                <div className="skeleton-shimmer h-5 w-2/3" />
+                <div className="skeleton-shimmer h-3.5 w-1/2" />
+              </div>
+            </div>
           ))}
         </div>
       ) : filtered.length === 0 ? (

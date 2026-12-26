@@ -248,11 +248,14 @@ export function NewsPage({
             </div>
 
             {detailLoading ? (
-              <div className="space-y-3 p-5 sm:p-6">
-                <div className="h-24 w-full animate-pulse bg-slate-200 dark:bg-slate-800" />
-                <div className="h-7 w-3/4 animate-pulse bg-slate-200 dark:bg-slate-800" />
-                <div className="h-4 w-full animate-pulse bg-slate-200 dark:bg-slate-800" />
-                <div className="h-20 w-full animate-pulse bg-slate-200 dark:bg-slate-800" />
+              <div aria-busy="true">
+                <div className="loading-progress-bar" aria-hidden="true" />
+                <div className="space-y-3 p-5 sm:p-6">
+                  <div className="skeleton-shimmer h-28 w-full" />
+                  <div className="skeleton-shimmer h-7 w-3/4" />
+                  <div className="skeleton-shimmer h-4 w-full" />
+                  <div className="skeleton-shimmer h-20 w-full" />
+                </div>
               </div>
             ) : !detailArticle ? (
               <div className="p-8 text-center">
@@ -515,13 +518,14 @@ export function NewsPage({
 
         {/* Articles List */}
         {loading ? (
-          <div className="divide-y divide-[#E2E8F0] dark:divide-[#30363D]">
+          <div className="divide-y divide-[#E2E8F0] dark:divide-[#30363D]" aria-busy="true">
             {Array.from({ length: 5 }).map((_, i) => (
               <div key={i} className="flex gap-3.5 p-4">
-                <div className="h-14 w-14 shrink-0 animate-pulse bg-slate-200 dark:bg-slate-800" />
-                <div className="flex-1 space-y-2">
-                  <div className="h-4 w-3/4 animate-pulse bg-slate-200 dark:bg-slate-800" />
-                  <div className="h-3 w-full animate-pulse bg-slate-200 dark:bg-slate-800" />
+                <div className="skeleton-shimmer h-[76px] w-[104px] shrink-0 sm:h-[88px] sm:w-[132px]" />
+                <div className="flex-1 space-y-2 py-1">
+                  <div className="skeleton-shimmer h-3 w-24" />
+                  <div className="skeleton-shimmer h-4 w-4/5" />
+                  <div className="skeleton-shimmer h-3 w-full" />
                 </div>
               </div>
             ))}

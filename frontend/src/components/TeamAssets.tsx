@@ -271,6 +271,7 @@ export function PlayerAvatar({
     (imageUrl !== undefined ? imageUrl?.trim() || null : getPlayerImageUrlById(resolvedId)) || null;
 
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
 
   useEffect(() => {
     setFailedUrl(null);
@@ -280,6 +281,7 @@ export function PlayerAvatar({
     Boolean(candidateUrl) &&
     candidateUrl !== failedUrl &&
     !FAILED_IMAGE_URLS.has(candidateUrl!);
+  const isPhotoLoaded = showPhoto && loadedUrl === candidateUrl;
 
   const openPlayer = useOpenPlayer();
   const hasCustomRadius = /\brounded(?:-|$|\s)/.test(className);
@@ -302,18 +304,29 @@ export function PlayerAvatar({
       title={name}
     >
       {showPhoto ? (
-        <img
-          src={candidateUrl!}
-          alt={name}
-          loading="lazy"
-          decoding="async"
-          referrerPolicy="no-referrer"
-          className="h-full w-full object-cover object-top"
-          onError={() => {
-            FAILED_IMAGE_URLS.add(candidateUrl!);
-            setFailedUrl(candidateUrl!);
-          }}
-        />
+        <>
+          {!isPhotoLoaded && (
+            <span
+              className="skeleton-shimmer absolute inset-0"
+              aria-hidden="true"
+            />
+          )}
+          <img
+            src={candidateUrl!}
+            alt={name}
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onLoad={() => setLoadedUrl(candidateUrl)}
+            className={`relative h-full w-full object-cover object-top transition-opacity duration-300 ${
+              isPhotoLoaded ? "opacity-100" : "opacity-0"
+            }`}
+            onError={() => {
+              FAILED_IMAGE_URLS.add(candidateUrl!);
+              setFailedUrl(candidateUrl!);
+            }}
+          />
+        </>
       ) : (
         <svg
           viewBox="0 0 40 40"

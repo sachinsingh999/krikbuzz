@@ -246,9 +246,9 @@ export function PredictTab({
         </div>
 
         {dynLoading && dynActive.length === 0 ? (
-          <div className="space-y-2 p-4">
-            <div className="h-20 animate-pulse bg-slate-200/70 dark:bg-slate-800/70" />
-            <div className="h-20 animate-pulse bg-slate-200/70 dark:bg-slate-800/70" />
+          <div className="space-y-2.5 p-4" aria-busy="true">
+            <div className="skeleton-shimmer h-20 w-full" />
+            <div className="skeleton-shimmer h-20 w-full" />
           </div>
         ) : dynActive.length === 0 ? (
           <p className="px-4 py-6 text-center text-xs text-[#64748B] dark:text-[#94A3B8]">

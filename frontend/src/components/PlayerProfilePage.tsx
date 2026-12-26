@@ -110,16 +110,23 @@ export function PlayerProfilePage({
 
   if (loading) {
     return (
-      <div className="grid gap-3 lg:grid-cols-[270px_1fr]" aria-busy="true">
+      <div className="grid gap-3 lg:grid-cols-[270px_1fr]" aria-busy="true" aria-label="Loading player profile">
         <div className="space-y-3">
-          <div className="h-72 animate-pulse rounded-none bg-white/70 dark:bg-[#161B22]" />
-          <div className="h-44 animate-pulse rounded-none bg-white/70 dark:bg-[#161B22]" />
+          <div className="editorial-card overflow-hidden">
+            <div className="loading-progress-bar" aria-hidden="true" />
+            <div className="space-y-3 p-5">
+              <div className="skeleton-shimmer mx-auto h-28 w-28 rounded-full" />
+              <div className="skeleton-shimmer mx-auto h-5 w-2/3" />
+              <div className="skeleton-shimmer mx-auto h-3.5 w-1/2" />
+            </div>
+          </div>
+          <div className="editorial-card skeleton-shimmer h-44" />
         </div>
         <div className="grid gap-3 md:grid-cols-2">
-          <div className="h-60 animate-pulse rounded-none bg-white/70 dark:bg-[#161B22]" />
-          <div className="h-60 animate-pulse rounded-none bg-white/70 dark:bg-[#161B22]" />
-          <div className="h-80 animate-pulse rounded-none bg-white/70 dark:bg-[#161B22]" />
-          <div className="h-80 animate-pulse rounded-none bg-white/70 dark:bg-[#161B22]" />
+          <div className="editorial-card skeleton-shimmer h-60" />
+          <div className="editorial-card skeleton-shimmer h-60" />
+          <div className="editorial-card skeleton-shimmer h-72" />
+          <div className="editorial-card skeleton-shimmer h-72" />
         </div>
       </div>
     );

@@ -175,11 +175,22 @@ export function StandingsPage({ liveStandings, liveSeasonId, onOpenMatch }: Stan
             </thead>
             <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#30363D]">
               {loading && sortedRows.length === 0 ? (
-                <tr>
-                  <td colSpan={12} className="px-4 py-10 text-center text-xs text-[#64748B]">
-                    Loading global standings…
-                  </td>
-                </tr>
+                Array.from({ length: 8 }).map((_, i) => (
+                  <tr key={i} aria-hidden="true">
+                    <td className="px-2.5 py-3">
+                      <div className="skeleton-shimmer h-3.5 w-5" />
+                    </td>
+                    <td className="px-2.5 py-3">
+                      <div className="flex items-center gap-2">
+                        <div className="skeleton-shimmer h-5 w-5 rounded-full" />
+                        <div className="skeleton-shimmer h-3.5 w-28" />
+                      </div>
+                    </td>
+                    <td colSpan={10} className="px-2.5 py-3">
+                      <div className="skeleton-shimmer h-3.5 w-full" />
+                    </td>
+                  </tr>
+                ))
               ) : (
                 sortedRows.map((row) => {
                   const nrrFormatted = `${row.nrr >= 0 ? "+" : ""}${row.nrr.toFixed(3)}`;
