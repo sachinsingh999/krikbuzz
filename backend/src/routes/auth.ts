@@ -4,6 +4,7 @@ import { z } from "zod";
 import { query } from "../db/pool";
 import { requireAuth, type AuthenticatedRequest } from "../middleware/auth";
 import { signAccessToken } from "../services/auth";
+import { checkRateLimit } from "../services/rateLimit";
 import type { AuthUser, UserRole } from "../types";
 
 export const authRouter = Router();
@@ -51,6 +52,16 @@ function isPgUniqueViolation(err: unknown): boolean {
 
 // POST /api/auth/signup -> { token, user } (always forces role = "fan")
 authRouter.post("/signup", async (req, res, next) => {
+  const ip = req.ip || "unknown";
+  const rate = checkRateLimit(`signup:${ip}`, 5, 60_000);
+  if (!rate.allowed) {
+    res.setHeader("Retry-After", String(rate.retryAfterSeconds));
+    res.status(429).json({
+      error: `Too many signup attempts. Please wait ${rate.retryAfterSeconds}s and try again.`,
+    });
+    return;
+  }
+
   const parsed = signupSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({
@@ -95,6 +106,15 @@ authRouter.post("/login", async (req, res, next) => {
   }
 
   const email = parsed.data.email.toLowerCase();
+  const ip = req.ip || "unknown";
+  const rate = checkRateLimit(`login:${ip}:${email}`, 10, 60_000);
+  if (!rate.allowed) {
+    res.setHeader("Retry-After", String(rate.retryAfterSeconds));
+    res.status(429).json({
+      error: `Too many login attempts. Please wait ${rate.retryAfterSeconds}s and try again.`,
+    });
+    return;
+  }
 
   try {
     const result = await query<UserRow>(

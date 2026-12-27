@@ -39,7 +39,16 @@ import {
 import { attachWebSocketHub, broadcastToMatch, closeWebSocketHub } from "./ws/hub";
 
 const app = express();
+app.disable("x-powered-by");
 app.set("trust proxy", 1);
+
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(self), geolocation=()");
+  next();
+});
 
 const allowedOrigins = env.corsOrigin
   .split(",")
@@ -63,7 +72,7 @@ app.use(
     credentials: true,
   }),
 );
-app.use(express.json());
+app.use(express.json({ limit: "64kb" }));
 
 // Required contract routes
 app.use("/api/health", healthRouter);

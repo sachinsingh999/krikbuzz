@@ -1,7 +1,8 @@
 import { Router } from "express";
 import { z } from "zod";
-import { requireAuth } from "../middleware/auth";
+import { requireAuth, type AuthenticatedRequest } from "../middleware/auth";
 import { askTheMatch } from "../services/askMatch";
+import { checkRateLimit } from "../services/rateLimit";
 import { getInningsSummaries } from "../services/inningsSummary";
 import { matchExists } from "../services/matchEngine";
 import { buildMatchStats } from "../services/matchStats";
@@ -18,7 +19,17 @@ const askSchema = z.object({
 });
 
 // POST /api/matches/:id/ask -> { answer, grounded, refused, source }
-askRouter.post("/:id/ask", requireAuth, async (req, res, next) => {
+askRouter.post("/:id/ask", requireAuth, async (req: AuthenticatedRequest, res, next) => {
+  const userKey = req.user?.id ?? req.ip ?? "unknown";
+  const rate = checkRateLimit(`ask:${userKey}`, 15, 60_000);
+  if (!rate.allowed) {
+    res.setHeader("Retry-After", String(rate.retryAfterSeconds));
+    res.status(429).json({
+      error: `Too many questions. Please wait ${rate.retryAfterSeconds}s and try again.`,
+    });
+    return;
+  }
+
   const parsed = askSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({

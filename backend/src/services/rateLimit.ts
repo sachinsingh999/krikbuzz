@@ -1,15 +1,16 @@
 interface WindowEntry {
   timestamps: number[];
+  windowMs: number;
 }
 
 const buckets = new Map<string, WindowEntry>();
 let lastPrune = Date.now();
 
-function pruneExpired(now: number, maxWindowMs: number): void {
+function pruneExpired(now: number): void {
   if (now - lastPrune < 60_000) return;
   lastPrune = now;
-  const cutoff = now - maxWindowMs;
   for (const [key, entry] of buckets) {
+    const cutoff = now - entry.windowMs;
     const active = entry.timestamps.filter((t) => t > cutoff);
     if (active.length === 0) {
       buckets.delete(key);
@@ -35,16 +36,17 @@ export function checkRateLimit(
   windowMs: number,
 ): RateLimitResult {
   const now = Date.now();
-  pruneExpired(now, Math.max(windowMs, 10_000));
+  pruneExpired(now);
 
   const cutoff = now - windowMs;
-  const entry = buckets.get(key) ?? { timestamps: [] };
+  const entry = buckets.get(key) ?? { timestamps: [], windowMs };
+  entry.windowMs = Math.max(entry.windowMs, windowMs);
   const active = entry.timestamps.filter((t) => t > cutoff);
 
   if (active.length >= limit) {
     const oldest = active[0];
     const retryAfterMs = Math.max(1, oldest + windowMs - now);
-    buckets.set(key, { timestamps: active });
+    buckets.set(key, { timestamps: active, windowMs: entry.windowMs });
     return {
       allowed: false,
       remaining: 0,
@@ -53,7 +55,7 @@ export function checkRateLimit(
   }
 
   active.push(now);
-  buckets.set(key, { timestamps: active });
+  buckets.set(key, { timestamps: active, windowMs: entry.windowMs });
   return {
     allowed: true,
     remaining: Math.max(0, limit - active.length),
